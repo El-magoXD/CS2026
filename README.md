@@ -17,7 +17,7 @@ Aplicación de escritorio y API para registrar usuarios, cifrar archivos multime
 
 ### Sesión y contraseña
 
-El segundo factor TOTP es obligatorio para todas las cuentas. En el primer inicio de sesión, la app pide añadir el secreto mostrado a una aplicación autenticadora configurada con códigos de 6 dígitos cada 30 segundos. Introduce el código generado para confirmar la configuración. Las cuentas antiguas también deben completar este alta antes de volver a entrar.
+El segundo factor TOTP es obligatorio para todas las cuentas. En el primer inicio de sesión, la app muestra un código QR para añadir la cuenta a una aplicación autenticadora configurada con códigos de 6 dígitos cada 30 segundos. Si no puedes escanearlo, puedes introducir manualmente la clave mostrada. Introduce el código generado para confirmar la configuración. Las cuentas antiguas también deben completar este alta antes de volver a entrar.
 
 En cada inicio de sesión se comprueba primero la contraseña y después el código TOTP. La API solo devuelve la clave privada RSA cifrada y crea el token de sesión tras validar el segundo factor. La contraseña no se almacena en claro (la API guarda un verificador scrypt) y la clave privada se desbloquea localmente con PBKDF2-HMAC-SHA256 y AES-GCM. El secreto TOTP se cifra en la base de datos. La contraseña se transmite a la API durante alta e inicio de sesión, por lo que un servidor remoto debe usar HTTPS.
 

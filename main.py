@@ -12,7 +12,9 @@ from collections.abc import Callable
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
+import qrcode
 from Crypto.PublicKey import RSA
+from PIL import ImageTk
 
 from services.file_service import decrypt_external_file
 from api.client import (
@@ -701,6 +703,7 @@ class AccountLoginDialog(tk.Tk):
         self.session: RemoteSession | None = None
         self.username = tk.StringVar()
         self.password = tk.StringVar()
+        self._totp_qr_photo: ImageTk.PhotoImage | None = None
         self._build_ui()
         self.protocol("WM_DELETE_WINDOW", self._cancel)
 
@@ -763,15 +766,9 @@ class AccountLoginDialog(tk.Tk):
     ) -> RemoteSession | None:
         challenge = begin_remote_login(username, password)
         if challenge.setup_required:
-            messagebox.showinfo(
-                "Configurar autenticador",
-                "La cuenta requiere configurar el segundo factor.\n\n"
-                "Añade una cuenta TOTP en tu app autenticadora (6 dígitos, "
-                "intervalo de 30 segundos, SHA-1) e introduce manualmente esta "
-                f"clave secreta:\n\n{challenge.totp_secret}\n\n"
-                f"URI de configuración:\n{challenge.provisioning_uri}",
-                parent=self,
-            )
+            if not challenge.totp_secret or not challenge.provisioning_uri:
+                raise RuntimeError("El servidor no devolvió los datos de configuración TOTP.")
+            self._show_totp_setup(challenge.totp_secret, challenge.provisioning_uri)
             prompt = "Introduce el código de 6 dígitos para confirmar la configuración."
             title = "Confirmar autenticador"
         else:
@@ -792,6 +789,54 @@ class AccountLoginDialog(tk.Tk):
         if recovery_codes:
             self._show_recovery_codes(recovery_codes)
         return session
+
+    def _show_totp_setup(self, secret: str, provisioning_uri: str) -> None:
+        qr = qrcode.QRCode(
+            error_correction=qrcode.constants.ERROR_CORRECT_M,
+            box_size=6,
+            border=4,
+        )
+        qr.add_data(provisioning_uri)
+        qr.make(fit=True)
+        qr_image = qr.make_image(fill_color="black", back_color="white").get_image()
+        self._totp_qr_photo = ImageTk.PhotoImage(qr_image)
+
+        dialog = tk.Toplevel(self)
+        dialog.title("Configurar autenticador TOTP")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        ttk.Label(
+            dialog,
+            text="Escanea este código QR con tu app autenticadora.",
+            padding=(16, 14, 16, 8),
+        ).pack()
+        qr_label = ttk.Label(dialog, image=self._totp_qr_photo)
+        qr_label.pack(padx=16, pady=8)
+        ttk.Label(
+            dialog,
+            text="Si no puedes escanearlo, introduce manualmente esta clave:",
+            padding=(16, 8, 16, 4),
+        ).pack()
+
+        secret_entry = ttk.Entry(dialog, width=36)
+        secret_entry.insert(0, secret)
+        secret_entry.configure(state="readonly")
+        secret_entry.pack(padx=16, pady=(0, 8))
+
+        buttons = ttk.Frame(dialog, padding=(16, 4, 16, 14))
+        buttons.pack(fill="x")
+
+        def copy_secret() -> None:
+            dialog.clipboard_clear()
+            dialog.clipboard_append(secret)
+
+        ttk.Button(buttons, text="Copiar clave", command=copy_secret).pack(side="left")
+        ttk.Button(buttons, text="Continuar", command=dialog.destroy).pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.wait_window()
+        self._totp_qr_photo = None
 
     def _show_recovery_codes(self, recovery_codes: list[str]) -> None:
         dialog = tk.Toplevel(self)

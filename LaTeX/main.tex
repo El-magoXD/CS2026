@@ -317,7 +317,7 @@ La API local usa SQLite. En producción, el servidor puede configurarse con Mari
 
 \subsection{Autenticación de dos factores TOTP}
 
-Todas las cuentas deben completar la autenticación de dos factores. En el primer acceso, el usuario añade a una aplicación autenticadora el secreto TOTP que se muestra en pantalla (seis dígitos, intervalo de 30 segundos) y confirma la configuración introduciendo un código válido. La aplicación permite introducir manualmente el secreto; actualmente no genera un código QR. Las cuentas anteriores también completan este enrolamiento antes de obtener una sesión.
+Todas las cuentas deben completar la autenticación de dos factores. En el primer acceso, el usuario escanea el código QR TOTP que muestra la aplicación con una aplicación autenticadora (seis dígitos, intervalo de 30 segundos) y confirma la configuración introduciendo un código válido. También puede copiar la clave secreta e introducirla manualmente. Las cuentas anteriores completan este enrolamiento antes de obtener una sesión.
 
 En los siguientes accesos, la secuencia es:
 \begin{enumerate}
