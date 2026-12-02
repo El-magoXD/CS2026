@@ -172,6 +172,8 @@ La ventana principal ofrece estas pestañas:
 
 La interfaz pide confirmación antes de reemplazar archivos existentes y muestra el resultado o el error de la operación. Al descifrar, ofrece abrir el archivo recuperado con la aplicación predeterminada del sistema; solo lo abre si el usuario confirma. Para compartir, escribe el nombre exacto de una cuenta existente.
 
+El botón **Cerrar sesión**, en la parte superior de la ventana principal, revoca la sesión en el servidor y vuelve a la pantalla de inicio de sesión. Si no se puede contactar con la API, se muestra el error y la sesión permanece abierta para poder reintentar.
+
 Los archivos cifrados que ya existían como `.enc` y `.key.enc` no se importan automáticamente a la biblioteca. Se pueden abrir desde la pestaña **Descifrar** si su clave AES se cifró para la clave pública de la cuenta activa.
 
 ## Uso desde la línea de comandos

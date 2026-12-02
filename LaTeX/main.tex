@@ -334,6 +334,8 @@ Al completar el enrolamiento se generan diez códigos de recuperación aleatorio
 
 Al abrir la aplicación, se introduce el nombre de usuario y la contraseña. Si todavía no hay una cuenta, se puede crear una; durante el alta, el cliente genera un par RSA propio y protege la clave privada con la contraseña elegida antes de enviarla al servidor.
 
+El botón \textbf{Cerrar sesión}, situado en la parte superior de la ventana principal, revoca el token en el servidor y vuelve a la pantalla de inicio de sesión. Si la API no está disponible, se muestra el error y la ventana permanece abierta para permitir otro intento.
+
 \begin{enumerate}
     \item Seleccionar el archivo original con el botón de exploración.
     \item Pulsar \textbf{Cifrar y guardar en servidor}.

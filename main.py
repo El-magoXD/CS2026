@@ -58,6 +58,7 @@ class CryptoApp(tk.Tk):
         self.user_id = session.id
         self.username = session.username
         self.private_key: RSA.RsaKey | None = session.private_key
+        self.logged_out = False
         self.title(f"Cifrado de archivos AES + RSA — {self.username}")
         self.geometry("820x560")
         self.minsize(700, 500)
@@ -79,12 +80,18 @@ class CryptoApp(tk.Tk):
         container = ttk.Frame(self, padding=16)
         container.pack(fill="both", expand=True)
 
-        heading = ttk.Label(
-            container,
+        heading_row = ttk.Frame(container)
+        heading_row.pack(fill="x", pady=(0, 12))
+        ttk.Label(
+            heading_row,
             text=f"Cifrado de archivos — sesión: {self.username}",
             font=("TkDefaultFont", 16, "bold"),
-        )
-        heading.pack(anchor="w", pady=(0, 12))
+        ).pack(side="left", anchor="w")
+        ttk.Button(
+            heading_row,
+            text="Cerrar sesión",
+            command=self._logout,
+        ).pack(side="right")
 
         notebook = ttk.Notebook(container)
         notebook.pack(fill="both", expand=True)
@@ -681,6 +688,26 @@ class CryptoApp(tk.Tk):
         else:
             messagebox.showerror("No se pudo completar la operación", message, parent=self)
 
+    def _logout(self) -> None:
+        if not messagebox.askyesno(
+            "Cerrar sesión",
+            "¿Quieres cerrar la sesión actual?",
+            parent=self,
+        ):
+            return
+        try:
+            logout_remote_user(self.session)
+        except (ConnectionError, RuntimeError, ValueError) as exc:
+            messagebox.showerror(
+                "No se pudo cerrar sesión",
+                str(exc),
+                parent=self,
+            )
+            return
+        self.private_key = None
+        self.logged_out = True
+        self.destroy()
+
     def _close_app(self) -> None:
         self.private_key = None
         try:
@@ -953,16 +980,21 @@ class RegistrationDialog(tk.Toplevel):
 
 
 def main() -> None:
-    login = AccountLoginDialog()
-    login.mainloop()
-    session = login.session
-    login.session = None
-    del login
-    if session is None:
-        return
-    app = CryptoApp(session)
-    del session
-    app.mainloop()
+    while True:
+        login = AccountLoginDialog()
+        login.mainloop()
+        session = login.session
+        login.session = None
+        del login
+        if session is None:
+            return
+        app = CryptoApp(session)
+        del session
+        app.mainloop()
+        logged_out = app.logged_out
+        del app
+        if not logged_out:
+            return
 
 
 if __name__ == "__main__":
