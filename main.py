@@ -61,7 +61,7 @@ class CryptoApp(tk.Tk):
         self.username = session.username
         self.private_key: RSA.RsaKey | None = session.private_key
         self.logged_out = False
-        self.title(f"Cifrado de archivos AES + RSA — {self.username}")
+        self.title(f"Cifrado de archivos AES + RSA - {self.username}")
         self.geometry("940x700")
         self.minsize(780, 600)
         self.protocol("WM_DELETE_WINDOW", self._close_app)
@@ -221,7 +221,7 @@ class CryptoApp(tk.Tk):
         heading_row.pack(fill="x", pady=(0, 18))
         ttk.Label(
             heading_row,
-            text=f"Bóveda segura  ·  {self.username}",
+            text=f"Bóveda segura  |  {self.username}",
             style="Header.TLabel",
         ).pack(side="left", anchor="w")
         self.logout_button = ttk.Button(
@@ -305,7 +305,7 @@ class CryptoApp(tk.Tk):
         ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", pady=7)
         entry = ttk.Entry(parent, textvariable=variable)
         entry.grid(row=row, column=1, sticky="ew", padx=(12, 8), pady=7)
-        ttk.Button(parent, text="Examinar…", command=browse_command).grid(
+        ttk.Button(parent, text="Examinar...", command=browse_command).grid(
             row=row, column=2, sticky="ew", pady=7
         )
 
@@ -420,21 +420,21 @@ class CryptoApp(tk.Tk):
         self.refresh_library_button.grid(row=2, column=0, sticky="w", pady=(12, 0))
         self.decrypt_stored_button = ttk.Button(
             parent,
-            text="Descifrar seleccionado…",
+            text="Descifrar seleccionado...",
             command=self._decrypt_selected_database_file,
             style="Primary.TButton",
         )
         self.decrypt_stored_button.grid(row=2, column=1, sticky="e", pady=(12, 0))
         self.share_button = ttk.Button(
             parent,
-            text="Compartir seleccionado…",
+            text="Compartir seleccionado...",
             command=self._share_selected_file,
             style="Primary.TButton",
         )
         self.share_button.grid(row=3, column=1, sticky="e", pady=(8, 0))
         self.revoke_share_button = ttk.Button(
             parent,
-            text="Retirar acceso…",
+            text="Retirar acceso...",
             command=self._revoke_selected_file,
             style="Danger.TButton",
         )
@@ -485,7 +485,7 @@ class CryptoApp(tk.Tk):
         self.refresh_shared_button.grid(row=2, column=0, sticky="w", pady=(12, 0))
         self.decrypt_shared_button = ttk.Button(
             parent,
-            text="Descifrar seleccionado…",
+            text="Descifrar seleccionado...",
             command=self._decrypt_selected_shared_file,
             style="Primary.TButton",
         )
@@ -869,8 +869,8 @@ class CryptoApp(tk.Tk):
         for action_button in self.operation_buttons:
             action_button.configure(state="disabled")
         self.logout_button.configure(state="disabled")
-        self.status.set("Procesando…")
-        self.progress_stage.set("Preparando el proceso criptográfico…")
+        self.status.set("Procesando...")
+        self.progress_stage.set("Preparando el proceso criptográfico...")
         self.progress_counter.set("0 / 0 etapas")
         self.progress_bar.configure(maximum=1, value=0)
 
@@ -998,7 +998,7 @@ class AccountLoginDialog(tk.Tk):
         ).grid(row=0, column=0, columnspan=2, sticky="w")
         ttk.Label(
             frame,
-            text=f"Conexión segura · {API_BASE_URL}",
+            text=f"Conexión segura | {API_BASE_URL}",
             style="Muted.TLabel",
         ).grid(
             row=1, column=0, columnspan=2, sticky="w", pady=(4, 16)
@@ -1016,7 +1016,7 @@ class AccountLoginDialog(tk.Tk):
 
         buttons = ttk.Frame(frame)
         buttons.grid(row=4, column=0, columnspan=2, sticky="e", pady=(16, 0))
-        ttk.Button(buttons, text="Crear usuario…", command=self._open_registration).pack(
+        ttk.Button(buttons, text="Crear usuario...", command=self._open_registration).pack(
             side="left", padx=(0, 8)
         )
         self.login_button = ttk.Button(
