@@ -170,6 +170,8 @@ La ventana principal ofrece estas pestañas:
 - **Compartidos conmigo:** lista los archivos recibidos y permite descifrarlos con la clave privada del destinatario.
 - **Descifrar:** descifra archivos externos `.enc` y `.key.enc` con la clave privada de la cuenta activa, sin pedir de nuevo la contraseña. La clave `.key.enc` debe haberse cifrado con la clave pública de esa cuenta.
 
+La interfaz usa un tema oscuro y muestra un panel de actividad criptográfica durante el cifrado, descifrado y compartición. La barra avanza al completar cada etapa real (por ejemplo, AES-GCM, RSA-OAEP y transferencia); no representa un porcentaje estimado de bytes.
+
 La interfaz pide confirmación antes de reemplazar archivos existentes y muestra el resultado o el error de la operación. Al descifrar, ofrece abrir el archivo recuperado con la aplicación predeterminada del sistema; solo lo abre si el usuario confirma. Para compartir, escribe el nombre exacto de una cuenta existente.
 
 El botón **Cerrar sesión**, en la parte superior de la ventana principal, revoca la sesión en el servidor y vuelve a la pantalla de inicio de sesión. Si no se puede contactar con la API, se muestra el error y la sesión permanece abierta para poder reintentar.

@@ -19,6 +19,7 @@ from PIL import ImageTk
 from services.file_service import decrypt_external_file
 from api.client import (
     API_BASE_URL,
+    ProgressCallback,
     RemoteSession,
     begin_remote_login,
     complete_remote_login,
@@ -54,18 +55,21 @@ def open_file_with_default_application(path: Path) -> None:
 class CryptoApp(tk.Tk):
     def __init__(self, session: RemoteSession) -> None:
         super().__init__()
+        CryptoApp._configure_styles(self)
         self.session = session
         self.user_id = session.id
         self.username = session.username
         self.private_key: RSA.RsaKey | None = session.private_key
         self.logged_out = False
         self.title(f"Cifrado de archivos AES + RSA — {self.username}")
-        self.geometry("820x560")
-        self.minsize(700, 500)
+        self.geometry("940x700")
+        self.minsize(780, 600)
         self.protocol("WM_DELETE_WINDOW", self._close_app)
 
         self.results: queue.Queue[tuple[bool, str, str, Path | None]] = queue.Queue()
+        self.progress_events: queue.Queue[tuple[str, int, int]] = queue.Queue()
         self.active_button: ttk.Button | None = None
+        self.operation_buttons: list[ttk.Button] = []
 
         self.encrypt_input = tk.StringVar()
 
@@ -74,27 +78,162 @@ class CryptoApp(tk.Tk):
         self.decrypt_output = tk.StringVar()
 
         self.status = tk.StringVar(value="Selecciona una operación.")
+        self.progress_stage = tk.StringVar(value="Elige una operación para comenzar.")
+        self.progress_counter = tk.StringVar(value="0 / 0 etapas")
         self._build_ui()
 
+    @staticmethod
+    def _configure_styles(root: tk.Misc) -> None:
+        style = ttk.Style(root)
+        style.theme_use("clam")
+        root.configure(background="#0b1120")
+        style.configure(".", font=("Segoe UI", 10), foreground="#e5e7eb")
+        style.configure("TFrame", background="#0b1120")
+        style.configure("Card.TFrame", background="#111c2e")
+        style.configure("TLabel", background="#0b1120", foreground="#e5e7eb")
+        style.configure(
+            "Header.TLabel",
+            font=("Segoe UI", 19, "bold"),
+            foreground="#f8fafc",
+        )
+        style.configure(
+            "Muted.TLabel",
+            foreground="#94a3b8",
+        )
+        style.configure(
+            "PanelTitle.TLabel",
+            background="#111c2e",
+            foreground="#f8fafc",
+            font=("Segoe UI", 10, "bold"),
+        )
+        style.configure(
+            "TNotebook",
+            background="#0b1120",
+            borderwidth=0,
+            tabmargins=(0, 0, 0, 0),
+        )
+        style.configure(
+            "TNotebook.Tab",
+            background="#172338",
+            foreground="#94a3b8",
+            padding=(18, 11),
+            font=("Segoe UI", 10, "bold"),
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", "#111c2e"), ("active", "#1e2c43")],
+            foreground=[("selected", "#5eead4"), ("active", "#f8fafc")],
+        )
+        style.configure(
+            "TButton",
+            background="#24344d",
+            foreground="#e5e7eb",
+            padding=(13, 9),
+            borderwidth=0,
+            font=("Segoe UI", 9, "bold"),
+        )
+        style.map(
+            "TButton",
+            background=[
+                ("disabled", "#1c293d"),
+                ("pressed", "#334155"),
+                ("active", "#334155"),
+            ],
+            foreground=[("disabled", "#64748b"), ("active", "#ffffff")],
+        )
+        style.configure(
+            "Primary.TButton",
+            background="#0f9f92",
+            foreground="#ffffff",
+        )
+        style.map(
+            "Primary.TButton",
+            background=[
+                ("disabled", "#1c554f"),
+                ("pressed", "#0f766e"),
+                ("active", "#14b8a6"),
+            ],
+        )
+        style.configure(
+            "Danger.TButton",
+            background="#3b2634",
+            foreground="#fda4af",
+            padding=(12, 8),
+        )
+        style.map(
+            "Danger.TButton",
+            background=[("pressed", "#7f1d1d"), ("active", "#572b3c")],
+        )
+        style.configure(
+            "TEntry",
+            fieldbackground="#111c2e",
+            foreground="#f8fafc",
+            insertcolor="#f8fafc",
+            padding=8,
+            borderwidth=1,
+        )
+        style.configure(
+            "Treeview",
+            background="#111c2e",
+            fieldbackground="#111c2e",
+            foreground="#e5e7eb",
+            rowheight=31,
+            borderwidth=0,
+        )
+        style.configure(
+            "Treeview.Heading",
+            background="#1e2c43",
+            foreground="#cbd5e1",
+            padding=(8, 8),
+            font=("Segoe UI", 9, "bold"),
+            relief="flat",
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", "#115e59")],
+            foreground=[("selected", "#ffffff")],
+        )
+        style.configure(
+            "Horizontal.TProgressbar",
+            background="#2dd4bf",
+            troughcolor="#26364e",
+            bordercolor="#26364e",
+            lightcolor="#2dd4bf",
+            darkcolor="#0f766e",
+        )
+        style.configure(
+            "TLabelframe",
+            background="#111c2e",
+            foreground="#e5e7eb",
+            bordercolor="#26364e",
+        )
+        style.configure(
+            "TLabelframe.Label",
+            background="#111c2e",
+            foreground="#cbd5e1",
+        )
+
     def _build_ui(self) -> None:
-        container = ttk.Frame(self, padding=16)
+        container = ttk.Frame(self, padding=22)
         container.pack(fill="both", expand=True)
 
         heading_row = ttk.Frame(container)
-        heading_row.pack(fill="x", pady=(0, 12))
+        heading_row.pack(fill="x", pady=(0, 18))
         ttk.Label(
             heading_row,
-            text=f"Cifrado de archivos — sesión: {self.username}",
-            font=("TkDefaultFont", 16, "bold"),
+            text=f"Bóveda segura  ·  {self.username}",
+            style="Header.TLabel",
         ).pack(side="left", anchor="w")
-        ttk.Button(
+        self.logout_button = ttk.Button(
             heading_row,
             text="Cerrar sesión",
             command=self._logout,
-        ).pack(side="right")
+            style="Danger.TButton",
+        )
+        self.logout_button.pack(side="right")
 
         notebook = ttk.Notebook(container)
-        notebook.pack(fill="both", expand=True)
+        notebook.pack(fill="both", expand=True, pady=(0, 16))
 
         encrypt_tab = ttk.Frame(notebook, padding=14)
         decrypt_tab = ttk.Frame(notebook, padding=14)
@@ -110,8 +249,50 @@ class CryptoApp(tk.Tk):
         self._build_library_tab(library_tab)
         self._build_shared_tab(shared_tab)
 
-        ttk.Separator(container).pack(fill="x", pady=(12, 8))
-        ttk.Label(container, textvariable=self.status, wraplength=680).pack(anchor="w")
+        self.operation_buttons = [
+            self.encrypt_button,
+            self.decrypt_button,
+            self.decrypt_stored_button,
+            self.share_button,
+            self.revoke_share_button,
+            self.decrypt_shared_button,
+            self.refresh_library_button,
+            self.refresh_shared_button,
+        ]
+        progress_panel = ttk.Frame(container, style="Card.TFrame", padding=(16, 13))
+        progress_panel.pack(fill="x")
+        progress_header = ttk.Frame(progress_panel, style="Card.TFrame")
+        progress_header.pack(fill="x", pady=(0, 8))
+        ttk.Label(
+            progress_header,
+            text="Actividad criptográfica",
+            style="PanelTitle.TLabel",
+        ).pack(side="left")
+        ttk.Label(
+            progress_header,
+            textvariable=self.progress_counter,
+            style="Muted.TLabel",
+        ).pack(side="right")
+        ttk.Label(
+            progress_panel,
+            textvariable=self.progress_stage,
+            style="Muted.TLabel",
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+        self.progress_bar = ttk.Progressbar(
+            progress_panel,
+            mode="determinate",
+            maximum=1,
+            value=0,
+        )
+        self.progress_bar.pack(fill="x", pady=(0, 8))
+        ttk.Label(
+            progress_panel,
+            textvariable=self.status,
+            style="Muted.TLabel",
+            anchor="w",
+            wraplength=840,
+        ).pack(fill="x")
 
     def _add_file_row(
         self,
@@ -152,6 +333,7 @@ class CryptoApp(tk.Tk):
             parent,
             text="Cifrar y guardar en servidor",
             command=self._start_encryption,
+            style="Primary.TButton",
         )
         self.encrypt_button.grid(row=2, column=0, columnspan=3, sticky="e", pady=(12, 0))
 
@@ -193,6 +375,7 @@ class CryptoApp(tk.Tk):
             parent,
             text="Descifrar archivo",
             command=self._start_decryption,
+            style="Primary.TButton",
         )
         self.decrypt_button.grid(row=4, column=0, columnspan=3, sticky="e", pady=(12, 0))
 
@@ -229,27 +412,31 @@ class CryptoApp(tk.Tk):
         self.library.configure(yscrollcommand=scrollbar.set)
         self.library.bind("<Double-1>", self._on_library_double_click)
 
-        ttk.Button(
+        self.refresh_library_button = ttk.Button(
             parent,
             text="Actualizar lista",
             command=self._refresh_library,
-        ).grid(row=2, column=0, sticky="w", pady=(12, 0))
+        )
+        self.refresh_library_button.grid(row=2, column=0, sticky="w", pady=(12, 0))
         self.decrypt_stored_button = ttk.Button(
             parent,
             text="Descifrar seleccionado…",
             command=self._decrypt_selected_database_file,
+            style="Primary.TButton",
         )
         self.decrypt_stored_button.grid(row=2, column=1, sticky="e", pady=(12, 0))
         self.share_button = ttk.Button(
             parent,
             text="Compartir seleccionado…",
             command=self._share_selected_file,
+            style="Primary.TButton",
         )
         self.share_button.grid(row=3, column=1, sticky="e", pady=(8, 0))
         self.revoke_share_button = ttk.Button(
             parent,
             text="Retirar acceso…",
             command=self._revoke_selected_file,
+            style="Danger.TButton",
         )
         self.revoke_share_button.grid(row=3, column=0, sticky="w", pady=(8, 0))
         self._refresh_library()
@@ -290,15 +477,17 @@ class CryptoApp(tk.Tk):
         scrollbar.grid(row=1, column=2, sticky="ns")
         self.shared_library.configure(yscrollcommand=scrollbar.set)
         self.shared_library.bind("<Double-1>", self._on_shared_double_click)
-        ttk.Button(
+        self.refresh_shared_button = ttk.Button(
             parent,
             text="Actualizar lista",
             command=self._refresh_shared_files,
-        ).grid(row=2, column=0, sticky="w", pady=(12, 0))
+        )
+        self.refresh_shared_button.grid(row=2, column=0, sticky="w", pady=(12, 0))
         self.decrypt_shared_button = ttk.Button(
             parent,
             text="Descifrar seleccionado…",
             command=self._decrypt_selected_shared_file,
+            style="Primary.TButton",
         )
         self.decrypt_shared_button.grid(row=2, column=1, sticky="e", pady=(12, 0))
         self._refresh_shared_files()
@@ -373,11 +562,16 @@ class CryptoApp(tk.Tk):
         self._run_in_background(
             self.share_button,
             "Archivo compartido",
-            lambda: self._share_file(file_id, recipient),
+            lambda progress: self._share_file(file_id, recipient, progress),
         )
 
-    def _share_file(self, file_id: int, recipient: str) -> str:
-        share_remote_file(file_id, recipient, self.session)
+    def _share_file(
+        self,
+        file_id: int,
+        recipient: str,
+        progress: ProgressCallback,
+    ) -> str:
+        share_remote_file(file_id, recipient, self.session, progress)
         return f"Se compartió el archivo con {recipient}."
 
     def _revoke_selected_file(self) -> None:
@@ -401,11 +595,18 @@ class CryptoApp(tk.Tk):
         self._run_in_background(
             self.revoke_share_button,
             "Acceso retirado",
-            lambda: self._revoke_share(file_id, recipient),
+            lambda progress: self._revoke_share(file_id, recipient, progress),
         )
 
-    def _revoke_share(self, file_id: int, recipient: str) -> str:
+    def _revoke_share(
+        self,
+        file_id: int,
+        recipient: str,
+        progress: ProgressCallback,
+    ) -> str:
+        progress("Revocando el acceso en el servidor", 0, 1)
         revoke_remote_share(file_id, recipient, self.session)
+        progress("Acceso revocado", 1, 1)
         return f"Se retiró el acceso de {recipient} a este archivo."
 
     def _on_shared_double_click(self, event: tk.Event) -> None:
@@ -439,12 +640,21 @@ class CryptoApp(tk.Tk):
         self._run_in_background(
             self.decrypt_shared_button,
             "Descifrado completado",
-            lambda: self._decrypt_shared_file(share_id, destination),
+            lambda progress: self._decrypt_shared_file(
+                share_id,
+                destination,
+                progress,
+            ),
             open_after_success=destination,
         )
 
-    def _decrypt_shared_file(self, share_id: int, output: Path) -> str:
-        destination = decrypt_received_file(share_id, output, self.session)
+    def _decrypt_shared_file(
+        self,
+        share_id: int,
+        output: Path,
+        progress: ProgressCallback,
+    ) -> str:
+        destination = decrypt_received_file(share_id, output, self.session, progress)
         return f"Archivo descifrado correctamente:\n{destination}"
 
     def _choose_encrypt_input(self) -> None:
@@ -519,11 +729,11 @@ class CryptoApp(tk.Tk):
         self._run_in_background(
             self.encrypt_button,
             "Archivo cifrado en servidor",
-            lambda: self._encrypt(source),
+            lambda progress: self._encrypt(source, progress),
         )
 
-    def _encrypt(self, source: Path) -> str:
-        file_id = encrypt_file_to_remote(source, self.session)
+    def _encrypt(self, source: Path, progress: ProgressCallback) -> str:
+        file_id = encrypt_file_to_remote(source, self.session, progress)
         return f"{source.name} se guardó cifrado en el servidor con el ID {file_id}."
 
     def _decrypt_selected_database_file(self) -> None:
@@ -554,12 +764,21 @@ class CryptoApp(tk.Tk):
         self._run_in_background(
             self.decrypt_stored_button,
             "Descifrado completado",
-            lambda: self._decrypt_database_file(file_id, destination),
+            lambda progress: self._decrypt_database_file(
+                file_id,
+                destination,
+                progress,
+            ),
             open_after_success=destination,
         )
 
-    def _decrypt_database_file(self, file_id: int, output: Path) -> str:
-        destination = decrypt_remote_file(file_id, output, self.session)
+    def _decrypt_database_file(
+        self,
+        file_id: int,
+        output: Path,
+        progress: ProgressCallback,
+    ) -> str:
+        destination = decrypt_remote_file(file_id, output, self.session, progress)
         return f"Archivo descifrado correctamente:\n{destination}"
 
     def _start_decryption(self) -> None:
@@ -601,7 +820,12 @@ class CryptoApp(tk.Tk):
         self._run_in_background(
             self.decrypt_button,
             "Descifrado completado",
-            lambda: self._decrypt(encrypted_file, key_file, output),
+            lambda progress: self._decrypt(
+                encrypted_file,
+                key_file,
+                output,
+                progress,
+            ),
             open_after_success=output,
         )
 
@@ -610,6 +834,7 @@ class CryptoApp(tk.Tk):
         encrypted_file: Path,
         key_file: Path,
         output: Path,
+        progress: ProgressCallback,
     ) -> str:
         try:
             destination = decrypt_external_file(
@@ -617,6 +842,7 @@ class CryptoApp(tk.Tk):
                 key_file,
                 self._require_private_key(),
                 output,
+                progress,
             )
         except ValueError as exc:
             raise ValueError(
@@ -634,16 +860,26 @@ class CryptoApp(tk.Tk):
         self,
         button: ttk.Button,
         success_title: str,
-        operation: Callable[[], str],
+        operation: Callable[[ProgressCallback], str],
         open_after_success: Path | None = None,
     ) -> None:
+        if self.active_button is not None:
+            return
         self.active_button = button
-        button.configure(state="disabled")
+        for action_button in self.operation_buttons:
+            action_button.configure(state="disabled")
+        self.logout_button.configure(state="disabled")
         self.status.set("Procesando…")
+        self.progress_stage.set("Preparando el proceso criptográfico…")
+        self.progress_counter.set("0 / 0 etapas")
+        self.progress_bar.configure(maximum=1, value=0)
+
+        def report_progress(message: str, completed: int, total: int) -> None:
+            self.progress_events.put((message, completed, total))
 
         def worker() -> None:
             try:
-                result = operation()
+                result = operation(report_progress)
             except Exception as exc:
                 self.results.put(
                     (False, f"{type(exc).__name__}: {exc}", success_title, None)
@@ -655,15 +891,25 @@ class CryptoApp(tk.Tk):
         self.after(100, self._poll_results)
 
     def _poll_results(self) -> None:
+        while True:
+            try:
+                stage, completed, total = self.progress_events.get_nowait()
+            except queue.Empty:
+                break
+            self.progress_stage.set(stage)
+            self.progress_counter.set(f"{completed} / {total} etapas")
+            self.progress_bar.configure(maximum=max(total, 1), value=completed)
+
         try:
             succeeded, message, title, open_after_success = self.results.get_nowait()
         except queue.Empty:
             self.after(100, self._poll_results)
             return
 
-        if self.active_button is not None:
-            self.active_button.configure(state="normal")
-            self.active_button = None
+        for action_button in self.operation_buttons:
+            action_button.configure(state="normal")
+        self.logout_button.configure(state="normal")
+        self.active_button = None
         self.status.set(message.splitlines()[0])
         if succeeded:
             if title == "Archivo cifrado en servidor":
@@ -709,6 +955,13 @@ class CryptoApp(tk.Tk):
         self.destroy()
 
     def _close_app(self) -> None:
+        if self.active_button is not None:
+            messagebox.showwarning(
+                "Operación en curso",
+                "Espera a que termine el proceso criptográfico antes de salir.",
+                parent=self,
+            )
+            return
         self.private_key = None
         try:
             logout_remote_user(self.session)
@@ -725,6 +978,7 @@ class CryptoApp(tk.Tk):
 class AccountLoginDialog(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
+        CryptoApp._configure_styles(self)
         self.title("Iniciar sesión")
         self.resizable(False, False)
         self.session: RemoteSession | None = None
@@ -735,31 +989,45 @@ class AccountLoginDialog(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self._cancel)
 
     def _build_ui(self) -> None:
-        frame = ttk.Frame(self, padding=20)
+        frame = ttk.Frame(self, padding=26)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text=f"Servidor: {API_BASE_URL}").grid(
-            row=0, column=0, columnspan=2, sticky="w", pady=(0, 12)
+        ttk.Label(
+            frame,
+            text="Bóveda segura",
+            style="Header.TLabel",
+        ).grid(row=0, column=0, columnspan=2, sticky="w")
+        ttk.Label(
+            frame,
+            text=f"Conexión segura · {API_BASE_URL}",
+            style="Muted.TLabel",
+        ).grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(4, 16)
         )
 
-        ttk.Label(frame, text="Usuario").grid(row=1, column=0, sticky="w", pady=6)
+        ttk.Label(frame, text="Usuario").grid(row=2, column=0, sticky="w", pady=6)
         ttk.Entry(frame, textvariable=self.username, width=30).grid(
-            row=1, column=1, sticky="ew", padx=(12, 0), pady=6
+            row=2, column=1, sticky="ew", padx=(12, 0), pady=6
         )
 
-        ttk.Label(frame, text="Contraseña").grid(row=2, column=0, sticky="w", pady=6)
+        ttk.Label(frame, text="Contraseña").grid(row=3, column=0, sticky="w", pady=6)
         password_entry = ttk.Entry(frame, textvariable=self.password, show="*")
-        password_entry.grid(row=2, column=1, sticky="ew", padx=(12, 0), pady=6)
+        password_entry.grid(row=3, column=1, sticky="ew", padx=(12, 0), pady=6)
         password_entry.bind("<Return>", self._on_password_return)
 
         buttons = ttk.Frame(frame)
-        buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+        buttons.grid(row=4, column=0, columnspan=2, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Crear usuario…", command=self._open_registration).pack(
             side="left", padx=(0, 8)
         )
-        self.login_button = ttk.Button(buttons, text="Iniciar sesión", command=self._login)
+        self.login_button = ttk.Button(
+            buttons,
+            text="Iniciar sesión",
+            command=self._login,
+            style="Primary.TButton",
+        )
         self.login_button.pack(side="left")
         frame.columnconfigure(1, weight=1)
-        self.geometry("430x190")
+        self.geometry("470x270")
 
     def _on_password_return(self, _event: tk.Event) -> None:
         _ = _event
@@ -829,6 +1097,7 @@ class AccountLoginDialog(tk.Tk):
         self._totp_qr_photo = ImageTk.PhotoImage(qr_image)
 
         dialog = tk.Toplevel(self)
+        dialog.configure(background="#0b1120")
         dialog.title("Configurar autenticador TOTP")
         dialog.resizable(False, False)
         dialog.transient(self)
@@ -867,6 +1136,7 @@ class AccountLoginDialog(tk.Tk):
 
     def _show_recovery_codes(self, recovery_codes: list[str]) -> None:
         dialog = tk.Toplevel(self)
+        dialog.configure(background="#0b1120")
         dialog.title("Códigos de recuperación")
         dialog.resizable(False, False)
         dialog.transient(self)
@@ -932,6 +1202,7 @@ class RegistrationDialog(tk.Toplevel):
         on_register: Callable[[str, str, str], None],
     ) -> None:
         super().__init__(parent)
+        self.configure(background="#0b1120")
         self.parent_dialog = parent
         self.on_register = on_register
         self.title("Crear usuario")

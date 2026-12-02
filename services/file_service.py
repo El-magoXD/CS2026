@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from database.database import (
     list_encrypted_files,
     save_encrypted_file,
 )
+
+ProgressCallback = Callable[[str, int, int], None]
 
 
 @dataclass(frozen=True)
@@ -152,21 +155,32 @@ def decrypt_external_file(
     encrypted_key_file: str | Path,
     private_key: RSA.RsaKey,
     output_path: str | Path,
+    progress: ProgressCallback | None = None,
 ) -> Path:
     encrypted_path = Path(encrypted_file).expanduser()
     key_path = Path(encrypted_key_file).expanduser()
+    if progress is not None:
+        progress("Leyendo el archivo cifrado y su clave RSA", 0, 4)
     blob = encrypted_path.read_bytes()
     if len(blob) < 32:
         raise ValueError("The encrypted file is too short to contain a nonce and tag.")
 
+    if progress is not None:
+        progress("Descifrando la clave AES con RSA-OAEP", 1, 4)
     aes_key = decrypt_with_private(key_path.read_bytes(), private_key)
     nonce = blob[:16]
     tag = blob[16:32]
+    if progress is not None:
+        progress("Autenticando y descifrando con AES-128-GCM", 2, 4)
     plaintext = decrypt_bytes(blob[32:], aes_key, nonce, tag)
 
     destination = Path(output_path).expanduser()
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if progress is not None:
+        progress("Guardando el archivo descifrado", 3, 4)
     destination.write_bytes(plaintext)
+    if progress is not None:
+        progress("Descifrado completado", 4, 4)
     return destination
 
 
