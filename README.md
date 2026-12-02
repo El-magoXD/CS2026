@@ -17,7 +17,11 @@ Aplicación de escritorio y API para registrar usuarios, cifrar archivos multime
 
 ### Sesión y contraseña
 
-Al iniciar la aplicación se introduce el nombre de usuario y la contraseña. El servidor verifica una derivación scrypt de la contraseña y entrega la clave privada RSA todavía cifrada; el cliente la desbloquea localmente con PBKDF2-HMAC-SHA256 y AES-GCM. La clave privada ya desbloqueada se conserva solo en memoria durante la sesión. La contraseña no se almacena en claro, pero se transmite a la API durante alta e inicio de sesión, por lo que un servidor remoto debe usar HTTPS.
+El segundo factor TOTP es obligatorio para todas las cuentas. En el primer inicio de sesión, la app pide añadir el secreto mostrado a una aplicación autenticadora configurada con códigos de 6 dígitos cada 30 segundos. Introduce el código generado para confirmar la configuración. Las cuentas antiguas también deben completar este alta antes de volver a entrar.
+
+En cada inicio de sesión se comprueba primero la contraseña y después el código TOTP. La API solo devuelve la clave privada RSA cifrada y crea el token de sesión tras validar el segundo factor. La contraseña no se almacena en claro (la API guarda un verificador scrypt) y la clave privada se desbloquea localmente con PBKDF2-HMAC-SHA256 y AES-GCM. El secreto TOTP se cifra en la base de datos. La contraseña se transmite a la API durante alta e inicio de sesión, por lo que un servidor remoto debe usar HTTPS.
+
+Al activar TOTP se generan códigos de recuperación aleatorios de un solo uso. Guárdalos fuera del equipo; cada uno sustituye a un código TOTP en un inicio de sesión y no vuelve a mostrarse. La app permite copiar el lote una sola vez. Si se agotan o se pierden tanto el autenticador como los códigos, un administrador tendrá que realizar un procedimiento de recuperación.
 
 Al crear una cuenta, el cliente genera el par RSA y protege la clave privada antes de enviarla. El servidor almacena la clave pública, la clave privada protegida y una verificación scrypt de la contraseña; no recibe la clave privada en claro.
 
@@ -78,6 +82,8 @@ python main.py
 
 El cliente usa por defecto `http://127.0.0.1:8000`. Los usuarios, archivos y comparticiones locales se guardan en `data/server.sqlite3`; la API no necesita una base MySQL para probar el flujo.
 
+En desarrollo, la API crea y conserva en `data/totp_encryption.key` la clave AES-GCM que protege los secretos TOTP almacenados; el directorio `data/` está excluido de Git. No borres ni distribuyas ese archivo: perderlo impide validar los autenticadores existentes.
+
 ### Desplegar la API en `magocloud.ddns.net`
 
 1. Instala Python y MariaDB en el servidor Linux. Crea una base `cs2026` y un usuario dedicado; limita MariaDB a conexiones locales. Por ejemplo, desde la consola MariaDB:
@@ -95,8 +101,11 @@ El cliente usa por defecto `http://127.0.0.1:8000`. Los usuarios, archivos y com
 
    ```bash
    export CS2026_DATABASE_URL='mysql+pymysql://cs2026_user:CAMBIAR_PASSWORD@localhost:3306/cs2026?charset=utf8mb4'
+   export CS2026_TOTP_ENCRYPTION_KEY='PEGAR_AQUI_32_BYTES_EN_BASE64_URLSAFE'
    uvicorn api.main:app --host 127.0.0.1 --port 8000
    ```
+
+   Genera la clave de protección TOTP con `python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`. Guarda el resultado en el archivo de entorno privado del servicio, no en el código ni en Git. Conserva una copia segura: cambiarla sin volver a cifrar todos los secretos bloquea los inicios de sesión TOTP.
 
 3. Publica el puerto local 8000 mediante un proxy inverso (por ejemplo Nginx) con un certificado TLS válido para `magocloud.ddns.net`. El bloque HTTPS del proxy debe pasar las peticiones a `http://127.0.0.1:8000`; no publiques directamente el puerto 8000 ni el 3306.
 4. En cada cliente, configura `CS2026_API_URL=https://magocloud.ddns.net` antes de iniciar la app. No pongas la URL, usuario ni contraseña de MariaDB en el cliente.
@@ -207,6 +216,9 @@ python decrypt.py \
 ## Claves y seguridad
 
 - La contraseña no se almacena en claro: la API guarda un verificador scrypt con salt. La clave privada RSA se cifra en el cliente mediante PBKDF2-HMAC-SHA256 y AES-128-GCM. El cliente transmite la contraseña a la API durante el alta y el inicio de sesión; el despliegue remoto requiere HTTPS.
+- TOTP es obligatorio; un token de sesión y la clave privada cifrada no se entregan hasta validar la contraseña y el código. Los códigos tienen ventana temporal limitada; intentos incorrectos repetidos bloquean temporalmente el segundo factor.
+- La clave secreta TOTP se guarda cifrada con AES-GCM mediante `CS2026_TOTP_ENCRYPTION_KEY` en servidor. Respáldala y mantenla separada de la base de datos; para instalaciones remotas la variable es obligatoria.
+- Los códigos de recuperación se guardan como hashes y cada código solo puede utilizarse una vez. Al perder el autenticador, protege el acceso a la cuenta con uno de ellos.
 - El salt no es secreto y se almacena junto a los datos cifrados de la clave privada. La contraseña sí debe mantenerse en secreto y ser robusta.
 - La API conserva el archivo cifrado, la clave AES cifrada con RSA y la clave privada RSA protegida. Los nombres, tamaños y fechas son metadatos visibles.
 - Para archivos creados con la línea de comandos, conserva el `.enc`, su `.key.enc`, `rsa_private.enc` y la contraseña con la que se protegió esa clave. Para los archivos de la interfaz, conserva el acceso a la API, su base de datos y la contraseña del usuario.

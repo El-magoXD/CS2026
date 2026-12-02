@@ -17,12 +17,18 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class LoginVerifyRequest(BaseModel):
+    challenge_token: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=6, max_length=64)
+
+
 class SessionResponse(BaseModel):
     access_token: str
     user_id: int
     username: str
     public_key: str
     encrypted_private_key: str
+    recovery_codes: list[str] = Field(default_factory=list)
 
 
 class UserSummary(BaseModel):

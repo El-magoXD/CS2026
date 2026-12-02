@@ -9,5 +9,6 @@
 - [x] Permitir cifrar y descifrar archivos asociados a cada usuario autenticado
 - [x] Compartir archivos envolviendo la clave AES con la clave pública del destinatario
 - [x] Permitir desarrollo local con SQLite y configurar MariaDB/MySQL para el servidor
+- [x] Exigir TOTP como segundo factor y entregar códigos de recuperación de un solo uso
 - [ ] Desplegar la API en `magocloud.ddns.net` con MariaDB, HTTPS y proxy inverso
 - [ ] Actualizar la memoria con diagramas de arquitectura y de los flujos seguros

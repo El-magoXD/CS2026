@@ -18,7 +18,8 @@ from services.file_service import decrypt_external_file
 from api.client import (
     API_BASE_URL,
     RemoteSession,
-    authenticate_remote_user,
+    begin_remote_login,
+    complete_remote_login,
     decrypt_received_file,
     decrypt_remote_file,
     encrypt_file_to_remote,
@@ -745,13 +746,85 @@ class AccountLoginDialog(tk.Tk):
             )
             return
         try:
-            self.session = authenticate_remote_user(username, password)
+            self.session = self._authenticate_with_totp(username, password)
         except (ConnectionError, RuntimeError, ValueError) as exc:
             self.password.set("")
             messagebox.showerror("No se pudo iniciar sesión", str(exc), parent=self)
             return
+        if self.session is None:
+            return
         self.password.set("")
         self.destroy()
+
+    def _authenticate_with_totp(
+        self,
+        username: str,
+        password: str,
+    ) -> RemoteSession | None:
+        challenge = begin_remote_login(username, password)
+        if challenge.setup_required:
+            messagebox.showinfo(
+                "Configurar autenticador",
+                "La cuenta requiere configurar el segundo factor.\n\n"
+                "Añade una cuenta TOTP en tu app autenticadora (6 dígitos, "
+                "intervalo de 30 segundos, SHA-1) e introduce manualmente esta "
+                f"clave secreta:\n\n{challenge.totp_secret}\n\n"
+                f"URI de configuración:\n{challenge.provisioning_uri}",
+                parent=self,
+            )
+            prompt = "Introduce el código de 6 dígitos para confirmar la configuración."
+            title = "Confirmar autenticador"
+        else:
+            prompt = (
+                "Introduce el código actual de tu app autenticadora "
+                "o un código de recuperación."
+            )
+            title = "Verificación en dos pasos"
+
+        code = simpledialog.askstring(title, prompt, parent=self)
+        if not code:
+            return None
+        session, recovery_codes = complete_remote_login(
+            challenge.challenge_token,
+            code.strip(),
+            password,
+        )
+        if recovery_codes:
+            self._show_recovery_codes(recovery_codes)
+        return session
+
+    def _show_recovery_codes(self, recovery_codes: list[str]) -> None:
+        dialog = tk.Toplevel(self)
+        dialog.title("Códigos de recuperación")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        dialog.grab_set()
+
+        ttk.Label(
+            dialog,
+            text=(
+                "Guárdalos fuera de este equipo. Cada código sirve una sola vez "
+                "y no volverán a mostrarse."
+            ),
+            wraplength=420,
+            padding=12,
+        ).pack(fill="x")
+        codes_text = tk.Text(dialog, width=34, height=len(recovery_codes), wrap="none")
+        codes_text.insert("1.0", "\n".join(recovery_codes))
+        codes_text.configure(state="disabled")
+        codes_text.pack(padx=12, pady=(0, 10))
+
+        buttons = ttk.Frame(dialog, padding=(12, 0, 12, 12))
+        buttons.pack(fill="x")
+
+        def copy_codes() -> None:
+            dialog.clipboard_clear()
+            dialog.clipboard_append("\n".join(recovery_codes))
+
+        ttk.Button(buttons, text="Copiar códigos", command=copy_codes).pack(side="left")
+        ttk.Button(buttons, text="Continuar", command=dialog.destroy).pack(side="right")
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+        dialog.wait_window()
 
     def _open_registration(self) -> None:
         RegistrationDialog(self, self._register_user)
@@ -766,9 +839,11 @@ class AccountLoginDialog(tk.Tk):
             return
         try:
             register_remote_user(username, password)
-            self.session = authenticate_remote_user(username, password)
+            self.session = self._authenticate_with_totp(username, password)
         except (ConnectionError, RuntimeError, ValueError) as exc:
             messagebox.showerror("No se pudo crear el usuario", str(exc), parent=self)
+            return
+        if self.session is None:
             return
         self.password.set("")
         self.destroy()

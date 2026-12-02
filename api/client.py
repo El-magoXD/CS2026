@@ -28,6 +28,14 @@ class RemoteSession:
 
 
 @dataclass(frozen=True)
+class LoginChallenge:
+    challenge_token: str
+    setup_required: bool
+    totp_secret: str | None
+    provisioning_uri: str | None
+
+
+@dataclass(frozen=True)
 class RemoteFileSummary:
     id: int
     original_name: str
@@ -113,11 +121,37 @@ def register_remote_user(username: str, password: str) -> None:
     )
 
 
-def authenticate_remote_user(username: str, password: str) -> RemoteSession:
+def begin_remote_login(username: str, password: str) -> LoginChallenge:
     response = _request(
         "POST",
         "/api/auth/login",
         json={"username": username.strip(), "password": password},
+    ).json()
+    return LoginChallenge(
+        challenge_token=str(response["challenge_token"]),
+        setup_required=bool(response["setup_required"]),
+        totp_secret=(
+            str(response["totp_secret"])
+            if response.get("totp_secret") is not None
+            else None
+        ),
+        provisioning_uri=(
+            str(response["provisioning_uri"])
+            if response.get("provisioning_uri") is not None
+            else None
+        ),
+    )
+
+
+def complete_remote_login(
+    challenge_token: str,
+    code: str,
+    password: str,
+) -> tuple[RemoteSession, list[str]]:
+    response = _request(
+        "POST",
+        "/api/auth/login/verify",
+        json={"challenge_token": challenge_token, "code": code},
     ).json()
     try:
         private_key = decrypt_private_key(
@@ -132,11 +166,14 @@ def authenticate_remote_user(username: str, password: str) -> RemoteSession:
         ) from exc
     if (public_key.n, public_key.e) != (private_key.n, private_key.e):
         raise ValueError("La clave pública y la clave privada de la cuenta no coinciden.")
-    return RemoteSession(
-        id=int(response["user_id"]),
-        username=str(response["username"]),
-        private_key=private_key,
-        access_token=str(response["access_token"]),
+    return (
+        RemoteSession(
+            id=int(response["user_id"]),
+            username=str(response["username"]),
+            private_key=private_key,
+            access_token=str(response["access_token"]),
+        ),
+        [str(code) for code in response.get("recovery_codes", [])],
     )
 
 

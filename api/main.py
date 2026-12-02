@@ -7,19 +7,41 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Optional, Union
 
+import pyotp
 from Crypto.PublicKey import RSA
 from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from api.database import Base, create_database_engine, create_session_factory, get_session
-from api.models import ApiSession, EncryptedFile, FileShare, User
+from api.database import (
+    Base,
+    create_database_engine,
+    create_session_factory,
+    get_session,
+    migrate_mfa_columns,
+)
+from api.mfa import (
+    create_recovery_codes,
+    decrypt_totp_secret,
+    encrypt_totp_secret,
+    load_totp_encryption_key,
+)
+from api.models import (
+    ApiSession,
+    EncryptedFile,
+    FileShare,
+    LoginChallenge,
+    RecoveryCode,
+    TotpAttempt,
+    User,
+)
 from api.schemas import (
     CreateShareRequest,
     FileDetails,
     FileSummary,
     LoginRequest,
+    LoginVerifyRequest,
     RegisterRequest,
     SessionResponse,
     ShareSummary,
@@ -28,6 +50,11 @@ from api.schemas import (
 
 
 SESSION_LIFETIME = timedelta(hours=12)
+LOGIN_CHALLENGE_LIFETIME = timedelta(minutes=5)
+MAX_LOGIN_CHALLENGE_ATTEMPTS = 5
+TOTP_ATTEMPT_WINDOW = timedelta(minutes=15)
+TOTP_LOCKOUT = timedelta(minutes=15)
+MAX_TOTP_ATTEMPTS_PER_WINDOW = 5
 SCRYPT_N = 2**14
 SCRYPT_R = 8
 SCRYPT_P = 1
@@ -55,10 +82,41 @@ def _normalize_username(username: str) -> str:
     return username.strip().casefold()
 
 
-def create_app(database_url: str | None = None) -> FastAPI:
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
+
+
+def _matching_totp_counter(
+    secret: str,
+    code: str,
+    now: datetime,
+    last_counter: int | None,
+) -> int | None:
+    normalized_code = code.strip()
+    if len(normalized_code) != 6 or not normalized_code.isdigit():
+        return None
+    totp = pyotp.TOTP(secret)
+    current_counter = int(now.timestamp()) // totp.interval
+    for counter in range(max(0, current_counter - 1), current_counter + 2):
+        if last_counter is not None and counter <= last_counter:
+            continue
+        expected_code = totp.at(counter * totp.interval)
+        if hmac.compare_digest(expected_code, normalized_code):
+            return counter
+    return None
+
+
+def create_app(
+    database_url: str | None = None,
+    totp_encryption_key: bytes | None = None,
+) -> FastAPI:
     engine = create_database_engine(database_url)
     session_factory = create_session_factory(engine)
     Base.metadata.create_all(engine)
+    migrate_mfa_columns(engine)
+    mfa_key = load_totp_encryption_key(database_url, totp_encryption_key)
 
     app = FastAPI(title="CS2026 Secure File API", version="1.0.0")
     app.state.session_factory = session_factory
@@ -132,11 +190,11 @@ def create_app(database_url: str | None = None) -> FastAPI:
             raise HTTPException(status_code=409, detail="Username is already registered.") from exc
         return {"id": user.id, "username": user.username}
 
-    @app.post("/api/auth/login", response_model=SessionResponse)
+    @app.post("/api/auth/login")
     def login(
         payload: LoginRequest,
         db: Session = Depends(database_session),
-    ) -> SessionResponse:
+    ) -> Dict[str, Union[str, bool]]:
         username = _normalize_username(payload.username)
         user = db.scalar(select(User).where(User.username == username))
         invalid_credentials = HTTPException(
@@ -149,15 +207,165 @@ def create_app(database_url: str | None = None) -> FastAPI:
         if not hmac.compare_digest(expected_hash, user.password_hash):
             raise invalid_credentials
 
+        now = datetime.now(timezone.utc)
+        attempt = db.get(TotpAttempt, user.id)
+        if attempt is not None:
+            if attempt.locked_until is not None and _as_utc(attempt.locked_until) > now:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Authentication is temporarily locked after invalid codes.",
+                )
+            if now - _as_utc(attempt.window_started_at) >= TOTP_ATTEMPT_WINDOW:
+                attempt.failed_attempts = 0
+                attempt.window_started_at = now
+                attempt.locked_until = None
+
+        if user.encrypted_totp_secret is None:
+            totp_secret = pyotp.random_base32()
+            user.encrypted_totp_secret = encrypt_totp_secret(totp_secret, mfa_key)
+            user.totp_enabled = False
+            db.flush()
+        else:
+            totp_secret = decrypt_totp_secret(user.encrypted_totp_secret, mfa_key)
+
+        setup_required = not user.totp_enabled
+        challenge_token = secrets.token_urlsafe(32)
+        challenge_hash = hashlib.sha256(challenge_token.encode("utf-8")).hexdigest()
+        db.execute(delete(LoginChallenge).where(LoginChallenge.user_id == user.id))
+        db.add(
+            LoginChallenge(
+                token_hash=challenge_hash,
+                user_id=user.id,
+                setup_required=setup_required,
+                expires_at=now + LOGIN_CHALLENGE_LIFETIME,
+            )
+        )
+        db.commit()
+        response: dict[str, str | bool] = {
+            "challenge_token": challenge_token,
+            "setup_required": setup_required,
+        }
+        if setup_required:
+            response["totp_secret"] = totp_secret
+            response["provisioning_uri"] = pyotp.TOTP(totp_secret).provisioning_uri(
+                name=user.username,
+                issuer_name="CS2026",
+            )
+        return response
+
+    @app.post("/api/auth/login/verify", response_model=SessionResponse)
+    def verify_login(
+        payload: LoginVerifyRequest,
+        db: Session = Depends(database_session),
+    ) -> SessionResponse:
+        challenge_hash = hashlib.sha256(
+            payload.challenge_token.encode("utf-8")
+        ).hexdigest()
+        challenge = db.get(LoginChallenge, challenge_hash)
+        now = datetime.now(timezone.utc)
+        if challenge is None:
+            raise HTTPException(status_code=401, detail="Login challenge is invalid or expired.")
+        expires_at = _as_utc(challenge.expires_at)
+        if expires_at <= now or challenge.failed_attempts >= MAX_LOGIN_CHALLENGE_ATTEMPTS:
+            db.delete(challenge)
+            db.commit()
+            raise HTTPException(status_code=401, detail="Login challenge is invalid or expired.")
+
+        user = db.get(User, challenge.user_id)
+        if user is None or user.encrypted_totp_secret is None:
+            db.delete(challenge)
+            db.commit()
+            raise HTTPException(status_code=401, detail="Login challenge is invalid or expired.")
+
+        secret = decrypt_totp_secret(user.encrypted_totp_secret, mfa_key)
+        supplied_code = payload.code.strip()
+        totp_counter = _matching_totp_counter(
+            secret,
+            supplied_code,
+            now,
+            user.totp_last_counter,
+        )
+        valid_totp = totp_counter is not None
+        recovery_code: RecoveryCode | None = None
+        if not valid_totp and user.totp_enabled:
+            code_hash = hashlib.sha256(supplied_code.upper().encode("utf-8")).hexdigest()
+            recovery_code = db.scalar(
+                select(RecoveryCode).where(
+                    RecoveryCode.user_id == user.id,
+                    RecoveryCode.code_hash == code_hash,
+                    RecoveryCode.used_at.is_(None),
+                )
+            )
+
+        if not valid_totp and recovery_code is None:
+            challenge.failed_attempts += 1
+            attempt = db.get(TotpAttempt, user.id)
+            if attempt is None:
+                attempt = TotpAttempt(
+                    user_id=user.id,
+                    failed_attempts=0,
+                    window_started_at=now,
+                )
+                db.add(attempt)
+            elif now - _as_utc(attempt.window_started_at) >= TOTP_ATTEMPT_WINDOW:
+                attempt.failed_attempts = 0
+                attempt.window_started_at = now
+                attempt.locked_until = None
+            attempt.failed_attempts += 1
+            globally_locked = attempt.failed_attempts >= MAX_TOTP_ATTEMPTS_PER_WINDOW
+            if globally_locked:
+                attempt.locked_until = now + TOTP_LOCKOUT
+                db.delete(challenge)
+            db.commit()
+            if globally_locked or challenge.failed_attempts >= MAX_LOGIN_CHALLENGE_ATTEMPTS:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many invalid codes. Authentication is temporarily locked.",
+                )
+            raise HTTPException(status_code=401, detail="Incorrect authentication code.")
+
+        if challenge.setup_required:
+            if user.totp_enabled:
+                db.delete(challenge)
+                db.commit()
+                raise HTTPException(status_code=401, detail="Login challenge is invalid or expired.")
+            user.totp_enabled = True
+            user.totp_last_counter = totp_counter
+            recovery_codes = create_recovery_codes()
+            db.add_all(
+                RecoveryCode(
+                    user_id=user.id,
+                    code_hash=hashlib.sha256(code.encode("ascii")).hexdigest(),
+                )
+                for code in recovery_codes
+            )
+        else:
+            recovery_codes = []
+            if not user.totp_enabled:
+                db.delete(challenge)
+                db.commit()
+                raise HTTPException(status_code=401, detail="Login challenge is invalid or expired.")
+            if recovery_code is not None:
+                recovery_code.used_at = now
+            if valid_totp:
+                user.totp_last_counter = totp_counter
+
+        attempt = db.get(TotpAttempt, user.id)
+        if attempt is not None:
+            attempt.failed_attempts = 0
+            attempt.window_started_at = now
+            attempt.locked_until = None
+
         token = secrets.token_urlsafe(32)
         token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         db.add(
             ApiSession(
                 token_hash=token_hash,
                 user_id=user.id,
-                expires_at=datetime.now(timezone.utc) + SESSION_LIFETIME,
+                expires_at=now + SESSION_LIFETIME,
             )
         )
+        db.delete(challenge)
         db.commit()
         return SessionResponse(
             access_token=token,
@@ -165,6 +373,7 @@ def create_app(database_url: str | None = None) -> FastAPI:
             username=user.username,
             public_key=user.public_key,
             encrypted_private_key=base64.b64encode(user.encrypted_private_key).decode("ascii"),
+            recovery_codes=recovery_codes,
         )
 
     @app.post(

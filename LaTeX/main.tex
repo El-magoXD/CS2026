@@ -315,6 +315,21 @@ python main.py
 
 La API local usa SQLite. En producción, el servidor puede configurarse con MariaDB mediante \texttt{CS2026\_DATABASE\_URL}; el cliente usa \texttt{CS2026\_API\_URL} para elegir la URL HTTPS. El cliente solo acepta HTTP cuando la dirección es localhost.
 
+\subsection{Autenticación de dos factores TOTP}
+
+Todas las cuentas deben completar la autenticación de dos factores. En el primer acceso, el usuario añade a una aplicación autenticadora el secreto TOTP que se muestra en pantalla (seis dígitos, intervalo de 30 segundos) y confirma la configuración introduciendo un código válido. La aplicación permite introducir manualmente el secreto; actualmente no genera un código QR. Las cuentas anteriores también completan este enrolamiento antes de obtener una sesión.
+
+En los siguientes accesos, la secuencia es:
+\begin{enumerate}
+    \item El cliente envía nombre de usuario y contraseña a la API a través de HTTPS.
+    \item La API comprueba el verificador scrypt y responde con un desafío temporal. No crea una sesión ni entrega la clave privada protegida.
+    \item El cliente solicita un código TOTP. La API verifica el código y, solo entonces, entrega el token de sesión y la clave privada todavía cifrada para que el cliente la desbloquee con la contraseña.
+\end{enumerate}
+
+La API cifra el secreto TOTP con AES-256-GCM y una clave de servidor de 32 bytes configurada como \texttt{CS2026\_TOTP\_ENCRYPTION\_KEY}. En desarrollo local, la clave se crea en \texttt{data/totp\_encryption.key}; en el servidor debe configurarse como secreto externo y respaldarse de forma privada. La pérdida de esa clave impide descifrar los secretos TOTP almacenados. Los desafíos expiran a los cinco minutos; se aceptan códigos dentro de una ventana temporal de un paso, se rechaza la reutilización de un código previamente aceptado y cinco fallos provocan un bloqueo temporal de quince minutos.
+
+Al completar el enrolamiento se generan diez códigos de recuperación aleatorios. Solo se muestran una vez y cada uno se puede consumir una sola vez. La base almacena los hashes de estos códigos, no su texto original. El usuario debe guardarlos fuera del equipo; no son una contraseña nueva ni sustituyen permanentemente el autenticador.
+
 \subsection{Pestaña «Cifrar»}
 
 Al abrir la aplicación, se introduce el nombre de usuario y la contraseña. Si todavía no hay una cuenta, se puede crear una; durante el alta, el cliente genera un par RSA propio y protege la clave privada con la contraseña elegida antes de enviarla al servidor.
@@ -383,6 +398,8 @@ La suite \texttt{tests/test\_open\_file.py} comprueba que la apertura utiliza el
 
 La suite \texttt{tests/test\_remote\_api.py} comprueba el rechazo de contraseñas incorrectas, la autenticación por token, el aislamiento de archivos por cuenta y el ciclo de compartición y descifrado por el destinatario.
 
+La misma suite comprueba el enrolamiento TOTP obligatorio, la ausencia de token y clave privada antes de verificar el código, la prevención de reutilización, el bloqueo tras códigos incorrectos, el uso único de códigos de recuperación y la migración del esquema de cuentas previo.
+
 \section{Seguridad, límites y trabajo futuro}
 
 \subsection{Precauciones}
@@ -392,6 +409,8 @@ La suite \texttt{tests/test\_remote\_api.py} comprueba el rechazo de contraseña
     \item La base de datos contiene datos cifrados, pero no está cifrada íntegramente. Se recomienda restringir el acceso al servidor y realizar copias de seguridad privadas.
     \item El nombre original, el tamaño y la fecha de almacenamiento no se cifran.
     \item La contraseña viaja al endpoint de autenticación; por ello, el despliegue remoto debe usar HTTPS con un certificado válido. No debe exponerse directamente el puerto de MariaDB.
+    \item La clave de cifrado de los secretos TOTP debe mantenerse separada de la base de datos, restringirse al servicio y respaldarse. No debe incluirse en el repositorio ni en el ejecutable del cliente.
+    \item TOTP requiere que los relojes del servidor y el dispositivo estén razonablemente sincronizados. Los códigos de recuperación deben guardarse en un lugar seguro y separado del equipo.
     \item La clave pública del destinatario se obtiene de la API. Esta implementación no ofrece verificación independiente de huellas digitales y confía en el servidor para distribuir las claves públicas.
     \item Revocar una compartición no puede borrar copias que el destinatario ya haya descargado o descifrado.
     \item \texttt{.gitignore} excluye datos locales y claves, pero no elimina archivos que Git ya siga ni información publicada anteriormente. Antes de compartir el repositorio debe revisarse su historial y su estado.

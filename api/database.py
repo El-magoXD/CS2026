@@ -4,7 +4,7 @@ import os
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -33,6 +33,26 @@ def create_database_engine(database_url: str | None = None) -> Engine:
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def migrate_mfa_columns(engine: Engine) -> None:
+    columns = {column["name"] for column in inspect(engine).get_columns("users")}
+    with engine.begin() as connection:
+        if "encrypted_totp_secret" not in columns:
+            connection.execute(
+                text("ALTER TABLE users ADD COLUMN encrypted_totp_secret BLOB")
+            )
+        if "totp_enabled" not in columns:
+            connection.execute(
+                text(
+                    "ALTER TABLE users ADD COLUMN "
+                    "totp_enabled BOOLEAN NOT NULL DEFAULT 0"
+                )
+            )
+        if "totp_last_counter" not in columns:
+            connection.execute(
+                text("ALTER TABLE users ADD COLUMN totp_last_counter INTEGER")
+            )
 
 
 def get_session(factory: sessionmaker[Session]) -> Generator[Session, None, None]:
