@@ -17,8 +17,8 @@
 \setlength{\parskip}{0.45em}
 \setlength{\parindent}{0pt}
 
-\title{Compresión y Seguridad: Práctica 1\\
-\large Memoria de implementación -- Primera fase}
+\title{Compresión y Seguridad: Trabajo Práctico\\
+\large Memoria definitiva de implementación -- Fases I y II}
 \author{
   Pedro González Sánchez \\
   Universidad de Alicante \\
@@ -42,7 +42,7 @@
 \maketitle
 
 \begin{abstract}
-Este trabajo implementa una aplicación de escritorio y una API para registrar usuarios, cifrar archivos multimedia y compartirlos. Cada archivo se cifra con una clave AES-128 aleatoria en modo GCM; RSA-OAEP protege esa clave, y la clave privada RSA se protege con AES-GCM mediante una clave derivada de la contraseña. El cliente cifra y descifra localmente, mientras que una API FastAPI almacena el contenido cifrado en SQLite durante el desarrollo o en MariaDB/MySQL para el despliegue. Esta memoria describe ambas fases, la arquitectura, los controles de acceso, el uso y las comprobaciones realizadas.
+Este trabajo implementa un servicio seguro de almacenamiento y compartición de contenidos multimedia compuesto por una aplicación de escritorio en Tkinter y una API REST desarrollada con FastAPI. Siguiendo un esquema criptográfico híbrido, el cliente cifra cada archivo localmente con una clave simétrica AES-128 aleatoria en modo GCM; dicha clave se envuelve con la clave pública RSA-OAEP de 2048 bits del usuario, y la clave privada RSA se protege con AES-128-GCM mediante una clave derivada de la contraseña con PBKDF2-HMAC-SHA256. La segunda fase incorpora gestión multiusuario, autenticación en servidor mediante \texttt{scrypt}, segundo factor obligatorio TOTP con código QR y códigos de recuperación de un solo uso, verificación CAPTCHA en el acceso y el alta de cuentas, cierre de sesión con revocación de token, interfaz gráfica renovada con panel de etapas criptográficas y compartición segura entre usuarios mediante re-envoltura RSA en cliente. Esta memoria recoge el contenido entregado, el manual de usuario, la documentación técnica de implementación, el análisis formal de seguridad y las pruebas automatizadas realizadas.
 \end{abstract}
 
 \newpage
@@ -50,244 +50,66 @@ Este trabajo implementa una aplicación de escritorio y una API para registrar u
 \tableofcontents
 \newpage
 
-\section{Introducción}
+\section{Introducción y alcance del trabajo}
 
-El objetivo de la primera fase es proteger archivos multimedia con una clave simétrica aleatoria distinta para cada archivo y evitar que las claves AES almacenadas queden expuestas. Para ello se combinan algoritmos simétricos y asimétricos:
-
-\begin{itemize}
-    \item AES-128-GCM protege el contenido de cada archivo y permite detectar alteraciones.
-    \item RSA-OAEP protege la clave AES aleatoria asociada a ese archivo.
-    \item AES-128-GCM, con una clave derivada de la contraseña, protege la clave privada RSA.
-    \item Una API HTTPS autentica las peticiones y conserva los archivos cifrados, las claves protegidas y las relaciones de compartición en una base de datos.
-\end{itemize}
-
-La aplicación está implementada en Python y cuenta con una interfaz de escritorio en Tkinter. El cliente se comunica con la API mediante HTTPS; el servidor puede usar MariaDB/MySQL y, para el desarrollo local, SQLite.
-
-\section{Alcance del trabajo}
-
-La aplicación trabaja sobre bytes, por lo que puede cifrar imágenes, audio, vídeo y otros tipos de archivo. El contenido se cifra en el cliente antes de enviarlo al servidor.
-
-La aplicación permite registrar cuentas, iniciar sesión, cifrar y descifrar archivos propios, y compartirlos con otros usuarios. Cada cuenta tiene un par RSA. Al compartir, el cliente del propietario descifra localmente la clave AES y vuelve a cifrarla para la clave pública RSA del destinatario.
-
-\section{Tecnologías y dependencias}
+El trabajo práctico tiene como objetivo diseñar e implementar un sistema seguro de almacenamiento y compartición de contenidos multimedia en dos fases progresivas:
 
 \begin{itemize}
-    \item \textbf{Python 3.9 o posterior}: lenguaje de implementación.
-    \item \textbf{PyCryptodome}: implementación de AES, RSA y generación de bytes aleatorios criptográficamente seguros.
-    \item \textbf{Tkinter}: interfaz gráfica, mediante la biblioteca estándar de Python.
-    \item \textbf{FastAPI y Uvicorn}: API HTTP de la aplicación y servidor ASGI.
-    \item \textbf{SQLAlchemy y PyMySQL}: persistencia relacional; SQLite se usa en local y MariaDB/MySQL en el servidor.
-    \item \textbf{HTTPX}: comunicación del cliente con la API.
-    \item \textbf{unittest}: pruebas de autenticación, permisos, cifrado y compartición.
+    \item \textbf{Primera fase}: cifrar cada archivo multimedia con una clave simétrica AES-128 distinta y aleatoria, evitar que dichas claves queden expuestas protegiéndolas con la clave pública RSA del usuario y proteger la clave privada RSA mediante una clave derivada de la contraseña de la cuenta.
+    \item \textbf{Segunda fase}: evolucionar el sistema hacia un servicio multiusuario con una API HTTPS que permita registrar y autenticar cuentas de forma reforzada, gestionar archivos cifrados por propietario y compartir archivos entre usuarios de manera segura re-cifrando la clave simétrica con la clave pública del destinatario.
 \end{itemize}
 
-La interfaz gráfica también requiere que Tkinter esté instalado en el intérprete de Python. Algunas distribuciones de Linux ofrecen Tkinter como paquete del sistema separado.
+La solución trabaja directamente sobre secuencias de bytes, por lo que admite imágenes, audio, vídeo y cualquier otro formato sin depender de extensiones concretas. Todo el cifrado y descifrado del contenido se ejecuta en el equipo del cliente; el servidor únicamente autentica las peticiones, controla los permisos de propiedad o compartición y almacena material criptográfico cifrado junto con metadatos básicos en SQLite (desarrollo local) o MariaDB/MySQL (despliegue remoto).
 
-\section{Arquitectura}
+Además de los requisitos mínimos del enunciado, la implementación definitiva incorpora mecanismos adicionales de seguridad y usabilidad:
+\begin{itemize}
+    \item Verificación en dos pasos obligatoria mediante TOTP (RFC 6238), código QR en el enrolamiento, prevención de reutilización, bloqueo temporal tras intentos fallidos y diez códigos de recuperación de un solo uso.
+    \item Verificación visual CAPTCHA de un solo uso y con caducidad temporal tanto en el inicio de sesión como en el registro de nuevas cuentas.
+    \item Revocación explícita de sesiones mediante el botón \textbf{Cerrar sesión} y al cerrar la aplicación.
+    \item Interfaz gráfica en tema oscuro con panel de actividad criptográfica por etapas reales y apertura opcional del archivo descifrado con la aplicación predeterminada del sistema.
+    \item Flujo alternativo por línea de comandos (\texttt{encrypt.py} y \texttt{decrypt.py}) compatible con ficheros externos \texttt{.enc} y \texttt{.key.enc}.
+\end{itemize}
 
-El proyecto se organiza en módulos para evitar mezclar la interfaz y las consultas SQL con las operaciones criptográficas:
+\section{Contenido del archivo comprimido}
 
-\begin{description}[style=nextline,leftmargin=0pt]
-    \item[\texttt{crypto/aes.py}]
-    Genera claves AES-128 y proporciona funciones para cifrar y descifrar bytes o archivos con AES-GCM.
-    \item[\texttt{crypto/rsa.py}]
-    Genera un par RSA de 2048 bits y cifra o descifra claves simétricas con RSA-OAEP.
-    \item[\texttt{crypto/passwords.py}]
-    Deriva claves desde contraseñas con PBKDF2-HMAC-SHA256 y protege o recupera la clave privada RSA.
-    \item[\texttt{api/main.py} y \texttt{api/models.py}]
-    Implementan la API, sus endpoints, las sesiones y los modelos de cuentas, archivos y comparticiones.
-    \item[\texttt{api/database.py}]
-    Configura SQLAlchemy para SQLite local o MariaDB/MySQL mediante \texttt{CS2026\_DATABASE\_URL}.
-    \item[\texttt{api/client.py}]
-    Registra y autentica usuarios, cifra y descifra archivos en el cliente y vuelve a envolver claves AES para compartir.
-    \item[\texttt{database/database.py} y \texttt{services/file\_service.py}]
-    Conservan la persistencia SQLite de la versión local anterior; la interfaz actual usa la API.
-    \item[\texttt{main.py}]
-    Crea la interfaz gráfica para iniciar sesión, cifrar, descifrar y compartir archivos.
-    \item[\texttt{encrypt.py} y \texttt{decrypt.py}]
-    Conservan un flujo alternativo de línea de comandos que guarda el contenido cifrado como archivos externos.
-\end{description}
-
-\section{Diseño criptográfico}
-
-\subsection{Glosario de claves y parámetros}
-
-\begin{description}[style=nextline,leftmargin=0pt]
-    \item[Clave de archivo o clave de datos ($K_F$)]
-    Clave AES-128 aleatoria e independiente para cada archivo. En esta implementación, ``clave de archivo'' y ``clave de datos'' son dos nombres para la misma clave; no se genera una segunda clave por archivo.
-    \item[Clave pública RSA ($(n,e)$)]
-    Parte pública del par de cada usuario. Se utiliza para cifrar con RSA-OAEP la clave de archivo.
-    \item[Clave privada RSA ($(n,d)$)]
-    Parte secreta del par. Se almacena cifrada con AES-GCM en el servidor y se desbloquea en el cliente al iniciar sesión.
-    \item[Contraseña de inicio de sesión ($P$)]
-    Secreto introducido por el usuario. No se guarda en claro ni se utiliza directamente como clave AES. La API guarda un verificador scrypt; el cliente usa la contraseña como entrada de PBKDF2 para proteger exclusivamente la clave privada RSA.
-    \item[Clave derivada de protección ($K_P$)]
-    Clave AES-128 obtenida de la contraseña y un salt mediante PBKDF2-HMAC-SHA256. Cifra o descifra la clave privada RSA.
-    \item[Salt ($s$)]
-    Valor aleatorio no secreto de 16 bytes que PBKDF2 necesita para volver a derivar $K_P$.
-    \item[Nonce ($N$) y etiqueta ($T$)]
-    El nonce es el valor de una sola utilización requerido por GCM; la etiqueta permite comprobar autenticidad e integridad antes de aceptar el texto descifrado.
-\end{description}
-
-\subsection{Cifrado de cada archivo}
-
-Para cada archivo nuevo, la aplicación genera una clave aleatoria de 16 bytes:
-
-\[
-16\ \text{bytes} \times 8 = 128\ \text{bits}.
-\]
-
-Esa clave se utiliza una sola vez para cifrar el contenido con AES en modo Galois/Counter (GCM). GCM produce el texto cifrado y una etiqueta de autenticación. La implementación guarda juntos el nonce, la etiqueta y el texto cifrado. Al descifrar, la etiqueta se verifica antes de escribir el contenido recuperado; si la autenticación falla, la operación produce un error.
-
-\subsection{Protección de la clave AES}
-
-RSA se utiliza para cifrar la clave AES, no el archivo completo. La clave pública cifra los 16 bytes de la clave AES con RSA-OAEP. Durante la recuperación, la clave privada correspondiente descifra ese material. Esta combinación permite usar el cifrado simétrico para archivos y el asimétrico para transportar la clave de cada archivo.
-
-\subsection{Protección de la clave privada RSA}
-
-La contraseña de la cuenta se utiliza exclusivamente para proteger y desbloquear su clave privada RSA; no cifra directamente los archivos ni sus claves AES. El cliente envía la contraseña a la API mediante HTTPS para la autenticación; el servidor almacena un verificador scrypt con salt, no la contraseña en claro. Para proteger la clave privada RSA:
-
-\begin{enumerate}
-    \item Se genera un salt aleatorio de 16 bytes.
-    \item PBKDF2-HMAC-SHA256 deriva 16 bytes de clave, con 200\,000 iteraciones en la implementación actual.
-    \item La clave derivada cifra la representación DER de la clave privada con AES-128-GCM.
-    \item Se conserva el salt junto con el nonce, la etiqueta de autenticación y el texto cifrado de la clave privada.
-\end{enumerate}
-
-El salt no es secreto. Permite repetir la derivación durante el descifrado. Una contraseña equivocada deriva otra clave y la verificación de GCM falla. Al iniciar sesión, la clave privada se desbloquea una vez y se conserva en memoria durante esa sesión; la interfaz no vuelve a solicitar la contraseña para cada operación.
-
-\subsection{Descripción matemática del flujo}
-
-Sean $M$ los bytes del archivo original, $u$ el usuario, y $(n,e)$ y $(n,d)$ el par RSA de 2048 bits de dicho usuario, donde $n=pq$ y $ed\equiv 1 \pmod{\varphi(n)}$.
-
-\paragraph{Cifrado del archivo.}
-Se genera una clave de archivo uniforme mediante el generador criptográfico:
-\[
-K_F \xleftarrow{\text{aleatoria}} \{0,1\}^{128}.
-\]
-AES-GCM cifra el contenido con un nonce $N_F$:
-\[
-(C_F,T_F)=\operatorname{GCM.Enc}_{K_F}(N_F,M),
-\]
-donde $C_F$ es el texto cifrado y $T_F$ es la etiqueta de autenticación. El cliente envía al servidor $N_F\parallel T_F\parallel C_F$.
-
-\paragraph{Cifrado de la clave de archivo.}
-RSA-OAEP codifica la clave simétrica con aleatoriedad nueva. Si $\operatorname{OAEP.Enc}_{(n,e)}$ representa RSA-OAEP con la clave pública:
-\[
-W_F=\operatorname{OAEP.Enc}_{(n,e)}(K_F).
-\]
-Se almacena $W_F$ junto con el contenido cifrado. En la operación RSA subyacente, OAEP transforma el mensaje en un entero $m$ y se calcula $c=m^e\bmod n$; el relleno OAEP es parte esencial del esquema, por lo que no se aplica RSA directamente a los bytes del archivo.
-
-\paragraph{Protección de la clave privada.}
-Para la contraseña $P$, el salt $s$ y $c_{\mathrm{KDF}}=200\,000$ iteraciones:
-\[
-K_P=\operatorname{PBKDF2\text{-}HMAC\text{-}SHA256}
-    (P,s,c_{\mathrm{KDF}},16).
-\]
-La clave privada serializada en formato DER se cifra con AES-128-GCM:
-\[
-(C_P,T_P)=\operatorname{GCM.Enc}_{K_P}(N_P,\operatorname{DER}(sk_u)).
-\]
-La base de datos guarda la clave privada protegida como
-$s\parallel N_P\parallel T_P\parallel C_P$. No almacena $P$ ni $K_P$.
-
-\paragraph{Inicio de sesión y descifrado del archivo.}
-Al iniciar sesión, la aplicación lee $s,N_P,T_P,C_P$, deriva $K_P$ con la contraseña suministrada e intenta verificar y descifrar:
-\[
-\operatorname{DER}(sk_u)=
-\operatorname{GCM.Dec}_{K_P}(N_P,C_P,T_P).
-\]
-La sesión solo se acepta si la etiqueta $T_P$ es válida y la clave recuperada corresponde a la clave pública del usuario. A continuación, RSA-OAEP recupera la clave de archivo:
-\[
-K_F=\operatorname{OAEP.Dec}_{(n,d)}(W_F).
-\]
-Por último, AES-GCM autentica y descifra el contenido:
-\[
-M=\operatorname{GCM.Dec}_{K_F}(N_F,C_F,T_F).
-\]
-La salida solo se acepta si la etiqueta $T_F$ es válida. Una contraseña incorrecta, una clave no correspondiente o una modificación del contenido producen un error de autenticación y no deben generar una salida válida.
-
-\subsection{Compartición entre usuarios}
-
-Sean $u$ el propietario, $v$ el destinatario y $K_F$ la clave AES del archivo. El cliente del propietario recupera $K_F$ usando su clave privada y la vuelve a cifrar con la clave pública de $v$:
-\[
-W_{F,v}=\operatorname{OAEP.Enc}_{(n_v,e_v)}(K_F).
-\]
-La API guarda $W_{F,v}$ en la relación de compartición y autoriza al destinatario a descargar el contenido cifrado. El destinatario calcula
-\[
-K_F=\operatorname{OAEP.Dec}_{(n_v,d_v)}(W_{F,v})
-\]
-y verifica y descifra el contenido con AES-GCM. El servidor no recibe $K_F$ en claro. Revocar una compartición impide accesos posteriores a través de la API, pero no elimina las copias que el destinatario ya haya descargado.
-
-\section{Proceso de cifrado y descifrado}
-
-\subsection{Cifrado}
-
-Desde la interfaz gráfica, el proceso es el siguiente:
-
-\begin{enumerate}
-    \item El usuario inicia sesión con su cuenta y desbloquea su clave privada RSA una vez.
-    \item Elige un archivo que se cifra con una clave AES aleatoria nueva y AES-GCM.
-    \item La clave AES se cifra con RSA-OAEP y la clave pública de la cuenta activa.
-    \item El cliente envía el texto cifrado y la clave AES cifrada a la API, que los almacena junto con metadatos.
-\end{enumerate}
-
-\subsection{Descifrado de un archivo propio}
-
-Para recuperar un registro desde la biblioteca del servidor:
-
-\begin{enumerate}
-    \item Se selecciona un registro de la cuenta autenticada. Su clave privada ya está desbloqueada en memoria.
-    \item RSA descifra la clave AES asociada al registro.
-    \item AES-GCM descifra y autentica el contenido.
-    \item Solo tras superar la autenticación, se escribe el archivo en la ubicación elegida.
-    \item La interfaz pregunta si se desea abrir el archivo con la aplicación predeterminada del sistema.
-\end{enumerate}
-
-La aplicación también mantiene una pestaña para descifrar archivos externos \texttt{.enc} y \texttt{.key.enc}. La clave AES debe haberse cifrado para la clave pública de la cuenta activa. Esos archivos no se importan automáticamente al servidor.
-
-\section{API y base de datos remota}
-
-La interfaz no se conecta directamente a MariaDB: envía peticiones a la API FastAPI. En desarrollo, la API crea \texttt{data/server.sqlite3}; para el servidor se configura \texttt{CS2026\_DATABASE\_URL} con una URL de SQLAlchemy como \texttt{mysql+pymysql://usuario:contraseña@localhost:3306/cs2026}. Las credenciales de MariaDB solo se configuran en el host del servidor.
-
-\subsection{Esquema}
+El archivo comprimido de entrega reúne el código fuente completo del cliente y del servidor, las pruebas automatizadas, la documentación y el ejecutable empaquetado para Windows. A continuación se resume su estructura:
 
 \begin{center}
 \small
-\begin{tabular}{p{0.21\linewidth}p{0.34\linewidth}p{0.37\linewidth}}
+\begin{tabular}{p{0.28\linewidth}p{0.66\linewidth}}
 \toprule
-\textbf{Tabla} & \textbf{Campos principales} & \textbf{Contenido y propósito}\\
+\textbf{Archivo o carpeta} & \textbf{Descripción}\\
 \midrule
-\texttt{users} &
-\texttt{id}, \texttt{username}, \texttt{password\_salt}, \texttt{password\_hash}, \texttt{public\_key}, \texttt{encrypted\_private\_key} &
-Almacena la cuenta y su par RSA. La clave privada está cifrada con AES-GCM y la contraseña se verifica con scrypt; no se guarda en claro.\\
+\texttt{CS2026.exe} (o \texttt{dist/CS2026/}) & Versión ejecutable para Windows generada con PyInstaller a partir de \texttt{main.py} (sin incluir bases de datos ni claves privadas).\\
 \addlinespace
-\texttt{encrypted\_files} &
-\texttt{id}, \texttt{owner\_id}, \texttt{original\_name}, \texttt{encrypted\_content}, \texttt{encrypted\_aes\_key}, \texttt{created\_at}, \texttt{size\_bytes} &
-Almacena el propietario, el contenido AES-GCM cifrado y la clave AES envuelta con RSA, además de metadatos.\\
+\texttt{main.py} & Aplicación de escritorio en Tkinter: inicio de sesión, registro con CAPTCHA, enrolamiento TOTP con QR, pestañas de cifrado/descifrado/compartición y cierre de sesión.\\
 \addlinespace
-\texttt{file\_shares} &
-\texttt{id}, \texttt{file\_id}, \texttt{recipient\_id}, \texttt{encrypted\_aes\_key} &
-Registra quién recibe el acceso y la clave AES cifrada para la clave pública de ese destinatario.\\
+\texttt{api/} & Servidor FastAPI (\texttt{main.py}), cliente HTTPX (\texttt{client.py}), modelos SQLAlchemy (\texttt{models.py}), conexión y migración (\texttt{database.py}), esquemas Pydantic (\texttt{schemas.py}) y gestión MFA (\texttt{mfa.py}).\\
 \addlinespace
-\texttt{api\_sessions} &
-\texttt{token\_hash}, \texttt{user\_id}, \texttt{expires\_at} &
-Almacena el hash del token temporal, nunca el token de sesión en claro.\\
+\texttt{crypto/} & Primitivas criptográficas reutilizables: AES-128-GCM (\texttt{aes.py}), RSA-2048/OAEP (\texttt{rsa.py}) y derivación PBKDF2-HMAC-SHA256 para clave privada (\texttt{passwords.py}).\\
+\addlinespace
+\texttt{services/} & Lógica desacoplada de la interfaz: servicio de retos CAPTCHA (\texttt{captcha.py}) y servicio de cifrado/descifrado local y externo (\texttt{file\_service.py}).\\
+\addlinespace
+\texttt{database/} & Capa SQLite local heredada de la primera fase (\texttt{database.py}) y migración de bases previas.\\
+\addlinespace
+\texttt{encrypt.py}, \texttt{decrypt.py}, \texttt{RSA.py} & Herramientas de línea de comandos para ficheros externos \texttt{.enc}/\texttt{.key.enc} y envoltorio de compatibilidad criptográfica.\\
+\addlinespace
+\texttt{tests/} & Seis suites automatizadas con \texttt{unittest} que validan cifrado, API remota, TOTP, cierre de sesión, callbacks de progreso, apertura de archivos y CAPTCHA.\\
+\addlinespace
+\texttt{requirements.txt}, \texttt{README.md} & Lista de dependencias Python con versiones acotadas e instrucciones técnicas de instalación, despliegue y empaquetado.\\
+\addlinespace
+\texttt{LaTeX/} & Fuentes \LaTeX{} de la presente memoria (\texttt{main.tex}).\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-Las relaciones se protegen con claves foráneas. La API filtra consultas por el usuario autenticado y comprueba la propiedad del archivo o la condición de destinatario antes de entregar contenido o claves.
+Por seguridad, el entorno virtual (\texttt{.venv/}) y los datos locales de prueba (\texttt{data/}, bases SQLite locales, claves privadas y \texttt{totp\_encryption.key}) quedan excluidos mediante \texttt{.gitignore} y no deben distribuirse junto al ejecutable.
 
-El contenido original y la clave AES en claro no se guardan en la base de datos. Los nombres, tamaños y fechas son metadatos legibles. MariaDB debe protegerse con permisos mínimos, copias de seguridad y acceso restringido a la red local del servidor. Los archivos se cifran íntegramente en memoria, por lo que esta versión está orientada a tamaños moderados.
+\section{Manual de usuario}
 
-Los registros de la base SQLite de la versión anterior no se migran automáticamente a la API remota.
+\subsection{Requisitos y preparación del entorno}
 
-\section{Interfaz y manual de usuario}
-
-\subsection{Preparación}
-
-Desde la carpeta raíz del proyecto, se crea y activa un entorno virtual.
+Se requiere Python 3.9 o posterior con soporte de Tkinter. Desde la carpeta raíz del proyecto, se crea y activa un entorno virtual:
 
 \textbf{Linux o macOS:}
 \begin{verbatim}
@@ -301,81 +123,72 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 \end{verbatim}
 
-Con el entorno activado, se instalan las dependencias y se inicia primero la API local:
-
+Con el entorno activado se instalan las dependencias declaradas en \texttt{requirements.txt} y se arranca la API local:
 \begin{verbatim}
 python -m pip install -r requirements.txt
 uvicorn api.main:app --host 127.0.0.1 --port 8000
 \end{verbatim}
 
-En un segundo terminal se inicia la interfaz:
+En un segundo terminal se inicia la aplicación de escritorio:
 \begin{verbatim}
 python main.py
 \end{verbatim}
 
-La API local usa SQLite. En producción, el servidor puede configurarse con MariaDB mediante \texttt{CS2026\_DATABASE\_URL}; el cliente usa \texttt{CS2026\_API\_URL} para elegir la URL HTTPS. El cliente solo acepta HTTP cuando la dirección es localhost.
+Por defecto, la API local utiliza SQLite en \texttt{data/server.sqlite3} y el cliente se conecta a \texttt{http://127.0.0.1:8000}. Para conectar el cliente a un servidor remoto con HTTPS se establece la variable \texttt{CS2026\_API\_URL}:
 
-\subsection{Autenticación de dos factores TOTP}
-
-Todas las cuentas deben completar la autenticación de dos factores. En el primer acceso, el usuario escanea el código QR TOTP que muestra la aplicación con una aplicación autenticadora (seis dígitos, intervalo de 30 segundos) y confirma la configuración introduciendo un código válido. También puede copiar la clave secreta e introducirla manualmente. Las cuentas anteriores completan este enrolamiento antes de obtener una sesión.
-
-En los siguientes accesos, la secuencia es:
-\begin{enumerate}
-    \item El cliente envía nombre de usuario y contraseña a la API a través de HTTPS.
-    \item La API comprueba el verificador scrypt y responde con un desafío temporal. No crea una sesión ni entrega la clave privada protegida.
-    \item El cliente solicita un código TOTP. La API verifica el código y, solo entonces, entrega el token de sesión y la clave privada todavía cifrada para que el cliente la desbloquee con la contraseña.
-\end{enumerate}
-
-La API cifra el secreto TOTP con AES-256-GCM y una clave de servidor de 32 bytes configurada como \texttt{CS2026\_TOTP\_ENCRYPTION\_KEY}. En desarrollo local, la clave se crea en \texttt{data/totp\_encryption.key}; en el servidor debe configurarse como secreto externo y respaldarse de forma privada. La pérdida de esa clave impide descifrar los secretos TOTP almacenados. Los desafíos expiran a los cinco minutos; se aceptan códigos dentro de una ventana temporal de un paso, se rechaza la reutilización de un código previamente aceptado y cinco fallos provocan un bloqueo temporal de quince minutos.
-
-Al completar el enrolamiento se generan diez códigos de recuperación aleatorios. Solo se muestran una vez y cada uno se puede consumir una sola vez. La base almacena los hashes de estos códigos, no su texto original. El usuario debe guardarlos fuera del equipo; no son una contraseña nueva ni sustituyen permanentemente el autenticador.
-
-\subsection{Pestaña «Cifrar»}
-
-Al abrir la aplicación, se introduce el nombre de usuario y la contraseña. Si todavía no hay una cuenta, se puede crear una; durante el alta, el cliente genera un par RSA propio y protege la clave privada con la contraseña elegida antes de enviarla al servidor.
-
-La interfaz emplea un tema oscuro y mantiene un panel de actividad criptográfica con una barra que avanza al completarse cada etapa real. Durante el cifrado, descifrado y compartición se muestran procesos como AES-GCM, RSA-OAEP y la transferencia al servidor. La barra representa etapas completadas, no una estimación del porcentaje de bytes.
-
-El botón \textbf{Cerrar sesión}, situado en la parte superior de la ventana principal, revoca el token en el servidor y vuelve a la pantalla de inicio de sesión. Si la API no está disponible, se muestra el error y la ventana permanece abierta para permitir otro intento.
-
-\begin{enumerate}
-    \item Seleccionar el archivo original con el botón de exploración.
-    \item Pulsar \textbf{Cifrar y guardar en servidor}.
-    \item La aplicación cifra localmente y envía el resultado protegido a la API.
-\end{enumerate}
-
-El servidor recibe el contenido cifrado, la clave AES envuelta con RSA y los metadatos. No recibe el archivo original ni la clave AES en claro.
-
-\subsection{Pestaña «Mis archivos»}
-
-La biblioteca muestra los archivos de la cuenta activa. Se puede elegir uno para descifrar o pulsar \textbf{Compartir seleccionado}, indicar el usuario destinatario y crear una compartición. La acción \textbf{Retirar acceso} revoca la compartición indicando el nombre de usuario. La clave AES se descifra y vuelve a cifrar en el equipo del propietario.
-
-\subsection{Pestaña «Compartidos conmigo»}
-
-Muestra los archivos que otros usuarios han compartido con la cuenta activa. Para descifrarlos, se elige un destino; el cliente obtiene la clave AES envuelta para el destinatario y la recupera con su clave privada. Al terminar el descifrado se puede abrir el archivo con la aplicación predeterminada.
-
-\subsection{Pestaña «Descifrar»}
-
-Esta pestaña sirve para archivos externos. Se eligen el archivo cifrado, su clave AES cifrada \texttt{.key.enc} y la ruta de salida. Se utiliza la clave privada de la cuenta activa y no se vuelve a pedir la contraseña. Al terminar, la interfaz pregunta si se desea abrir el archivo descifrado. El modo de línea de comandos es independiente y recibe \texttt{--password} en cada ejecución.
-
-\section{Uso desde la línea de comandos}
-
-El modo de consola es compatible con el flujo de ficheros externos.
-
-\textbf{Cifrar:}
 \begin{verbatim}
-python encrypt.py /ruta/al/archivo.jpg --password "mi-contraseña"
+$env:CS2026_API_URL = "https://magocloud.ddns.net"
+python main.py
 \end{verbatim}
 
-Por defecto, los archivos cifrados y las claves se crean en \texttt{data/}. Se puede cambiar la ubicación de salida:
+El cliente rechaza conexiones en HTTP plano hacia cualquier dirección distinta de \texttt{localhost}, \texttt{127.0.0.1} o \texttt{::1}.
 
+\subsection{Alta de cuentas, CAPTCHA y verificación en dos pasos (TOTP)}
+
+Al abrir la aplicación aparece el diálogo \textbf{Iniciar sesión}, que muestra el servidor configurado, los campos de usuario y contraseña, y un bloque \textbf{CAPTCHA} visual sobre un lienzo con ruido y caracteres rotados:
+
+\begin{enumerate}
+    \item \textbf{Crear usuario}: al pulsar \textbf{Crear usuario...} se abre un diálogo con usuario, contraseña (mínimo 8 caracteres), confirmación de contraseña y su propio reto CAPTCHA con botón \textbf{Recargar}. Superado el CAPTCHA, el cliente genera el par RSA de 2048 bits, cifra la clave privada con la contraseña elegida y registra la cuenta en la API.
+    \item \textbf{Verificación CAPTCHA}: tanto en el registro como en el inicio de sesión es obligatorio introducir el código de 5 caracteres mostrado (no distingue mayúsculas ni minúsculas). Si el código es incorrecto, ha caducado (120 segundos) o falla el inicio de sesión posterior, se genera automáticamente un código nuevo.
+    \item \textbf{Enrolamiento TOTP inicial}: en el primer acceso tras crear la cuenta (o en cuentas anteriores migradas), la aplicación abre la ventana \textbf{Configurar autenticador TOTP} con un código QR para escanear desde una app autenticadora (6 dígitos, intervalo de 30 segundos) y la clave secreta Base32 con un botón \textbf{Copiar clave} para introducción manual. Tras pulsar \textbf{Continuar}, el usuario introduce un código de 6 dígitos para confirmar la activación.
+    \item \textbf{Códigos de recuperación}: al confirmar el enrolamiento TOTP, el servidor genera diez códigos aleatorios de un solo uso y la interfaz los muestra en una ventana con el botón \textbf{Copiar códigos}. Solo se muestran una vez y deben guardarse fuera del equipo.
+    \item \textbf{Accesos posteriores}: el usuario introduce credenciales, resuelve el CAPTCHA y, tras validarse la contraseña en la API, introduce el código TOTP actual (o un código de recuperación no usado) para recibir el token de sesión y desbloquear su clave privada RSA en memoria.
+\end{enumerate}
+
+\subsection{Uso de la ventana principal}
+
+La ventana principal (\textbf{Bóveda segura}) utiliza un tema oscuro y dispone en su parte superior del botón \textbf{Cerrar sesión}, que pide confirmación, revoca el token en la API, borra la referencia a la clave privada en memoria y devuelve al usuario a la pantalla de inicio de sesión. Si la API no responde al cerrar sesión, la ventana informa del error y permanece abierta para poder reintentar. Al cerrar la aplicación mediante la ventana, si hay una operación criptográfica en curso se solicita esperar a que finalice; en caso contrario se intenta revocar igualmente el token en el servidor.
+
+En la parte inferior se mantiene fijo el panel \textbf{Actividad criptográfica}, con contador de etapas y una barra de progreso que avanza al completarse cada etapa real del flujo (por ejemplo, generación de clave AES, cifrado AES-128-GCM, envoltura RSA-OAEP y transferencia con el servidor). Mientras una operación está activa, los botones de acción y cierre de sesión se deshabilitan para evitar condiciones de carrera.
+
+La interfaz se organiza en cuatro pestañas:
+
+\begin{itemize}
+    \item \textbf{Cifrar}: permite elegir un archivo mediante \textbf{Examinar...} y pulsar \textbf{Cifrar y guardar en servidor}. El archivo se cifra íntegramente en el equipo cliente y se sube al servidor sin solicitar nuevamente la contraseña. Al finalizar se actualiza automáticamente la biblioteca.
+    \item \textbf{Mis archivos}: muestra en una tabla (ID, archivo original, fecha de guardado y tamaño) los archivos propios almacenados en el servidor. Permite:
+    \begin{itemize}
+        \item \textbf{Actualizar lista}: consulta de nuevo los archivos del usuario.
+        \item \textbf{Descifrar seleccionado...} (o doble clic sobre una fila): solicita ruta de destino, confirma antes de sobrescribir un archivo existente, descarga y descifra localmente el archivo y pregunta si se desea abrir con la aplicación predeterminada del sistema.
+        \item \textbf{Compartir seleccionado...}: solicita el nombre de usuario exacto del destinatario, descifra la clave AES localmente, la re-envuelve con la clave pública RSA del destinatario y registra la compartición en la API.
+        \item \textbf{Retirar acceso...}: solicita el nombre del destinatario y elimina su registro de compartición en el servidor.
+    \end{itemize}
+    \item \textbf{Compartidos conmigo}: lista los archivos compartidos por otros usuarios (ID de compartición, propietario, nombre, fecha y tamaño). Mediante \textbf{Descifrar seleccionado...} o doble clic, el destinatario recupera la clave AES envuelta para su clave pública, la descifra con su clave privada y guarda el archivo en el destino elegido (ofreciendo abrirlo al terminar).
+    \item \textbf{Descifrar}: mantiene soporte para ficheros externos \texttt{.enc} y \texttt{.key.enc} cifrados para la clave pública de la cuenta activa. Al elegir un \texttt{.enc}, autocompleta el archivo \texttt{.key.enc} contiguo si existe y sugiere un nombre de salida. No importa estos archivos al servidor.
+\end{itemize}
+
+\subsection{Uso desde la línea de comandos}
+
+El modo consola permanece operativo e independiente de la API para cifrar y descifrar ficheros locales:
+
+\textbf{Cifrar un archivo:}
 \begin{verbatim}
+python encrypt.py /ruta/al/archivo.jpg --password "clave"
 python encrypt.py /ruta/al/archivo.jpg \
-  --password "mi-contraseña" \
+  --password "clave" \
   --output-dir /ruta/de/salida
 \end{verbatim}
 
-\textbf{Descifrar:}
+\textbf{Descifrar un archivo:}
 \begin{verbatim}
 python decrypt.py \
   --encrypted-file data/archivo.enc \
@@ -384,46 +197,301 @@ python decrypt.py \
   --output /ruta/recuperada/archivo.jpg
 \end{verbatim}
 
-Si la clave privada protegida no está junto al archivo cifrado ni en \texttt{data/}, se indica su ruta mediante la opción \texttt{--private-key}.
+Si \texttt{rsa\_private.enc} no se encuentra junto al archivo cifrado ni en \texttt{data/}, puede indicarse con \texttt{--private-key}.
+
+\subsection{Despliegue remoto y generación del ejecutable Windows}
+
+Para desplegar el servidor con MariaDB/MySQL se crean la base de datos y un usuario restringido a \texttt{localhost}, configurando dos variables de entorno en el servidor antes de iniciar Uvicorn en bucle local detrás de un proxy inverso TLS (como Nginx):
+\begin{verbatim}
+export CS2026_DATABASE_URL=\
+'mysql+pymysql://user:PASS@localhost:3306/cs2026?charset=utf8mb4'
+export CS2026_TOTP_ENCRYPTION_KEY='CLAVE_32B_BASE64_URLSAFE'
+uvicorn api.main:app --host 127.0.0.1 --port 8000
+\end{verbatim}
+
+Para generar el ejecutable de Windows debe ejecutarse PyInstaller desde Windows (no desde WSL) dentro del entorno virtual con todas las dependencias instaladas:
+\begin{verbatim}
+python -m pip install pyinstaller
+pyinstaller --clean --onedir --windowed --name CS2026 main.py
+\end{verbatim}
+
+También puede generarse un único binario sustituyendo \texttt{--onedir} por \texttt{--onefile}. El ejecutable actúa solo como cliente y nunca debe incluir credenciales de MariaDB ni archivos de \texttt{data/}.
+
+\section{Documentación de la implementación}
+
+\subsection{Tecnologías y librerías utilizadas}
+
+\begin{itemize}
+    \item \textbf{Python 3.9 o posterior}: lenguaje base; se utilizan módulos de su biblioteca estándar como \texttt{tkinter}/\texttt{ttk}, \texttt{sqlite3}, \texttt{hashlib} (\texttt{pbkdf2\_hmac}, \texttt{scrypt}, \texttt{sha256}), \texttt{hmac}, \texttt{secrets}, \texttt{threading}, \texttt{queue} y \texttt{unittest}.
+    \item \textbf{PyCryptodome (\texttt{>=3.19,<4})}: primitivas AES-GCM (128 y 256 bits), RSA-2048 con relleno PKCS\#1 OAEP y generador aleatorio criptográfico (\texttt{get\_random\_bytes}).
+    \item \textbf{FastAPI (\texttt{>=0.110,<1}) y Uvicorn (\texttt{>=0.29,<1})}: framework de la API REST, validación de esquemas con Pydantic y servidor ASGI.
+    \item \textbf{SQLAlchemy (\texttt{>=2,<3}) y PyMySQL (\texttt{>=1.1,<2})}: ORM y capa de persistencia compatible con SQLite en local y MariaDB/MySQL en servidor.
+    \item \textbf{HTTPX (\texttt{>=0.27,<1})}: cliente HTTP/HTTPS empleado por la interfaz de escritorio para comunicarse con la API.
+    \item \textbf{PyOTP (\texttt{>=2.9,<3})}: generación de secretos Base32, URIs \texttt{otpauth://} y validación de códigos TOTP (RFC 6238).
+    \item \textbf{qrcode[pil] (\texttt{>=7.4,<9}) y Pillow}: generación del código QR TOTP y conversión a \texttt{ImageTk.PhotoImage} para mostrarlo en Tkinter.
+    \item \textbf{PyInstaller}: herramienta auxiliar para empaquetar el cliente gráfico en un ejecutable de Windows.
+\end{itemize}
+
+\subsection{Arquitectura modular y funciones principales}
+
+El diseño separa las primitivas criptográficas, la lógica de negocio y validación, la API y la interfaz gráfica para facilitar el mantenimiento y las pruebas automatizadas:
+
+\begin{description}[style=nextline,leftmargin=0pt]
+    \item[\texttt{crypto/aes.py}]
+    Implementa \texttt{generate\_aes\_key}, \texttt{encrypt\_bytes}, \texttt{decrypt\_bytes}, \texttt{encrypt\_file} y \texttt{decrypt\_file} usando AES-128 en modo GCM con formato binario \texttt{nonce (16 B) + tag (16 B) + ciphertext}.
+    \item[\texttt{crypto/rsa.py}]
+    Implementa \texttt{generate\_rsa\_keys} (módulo de 2048 bits), \texttt{encrypt\_with\_public} y \texttt{decrypt\_with\_private} mediante RSA-OAEP (\texttt{PKCS1\_OAEP}).
+    \item[\texttt{crypto/passwords.py}]
+    Implementa \texttt{derive\_key\_password} (PBKDF2-HMAC-SHA256 con salt de 16 bytes y 200\,000 iteraciones), \texttt{encrypt\_private\_key} y \texttt{decrypt\_private\_key} (AES-128-GCM sobre la exportación DER de la clave privada).
+    \item[\texttt{api/database.py}]
+    Configura el motor SQLAlchemy mediante \texttt{create\_database\_engine} (soportando SQLite local o MariaDB/MySQL con \texttt{CS2026\_DATABASE\_URL}), gestiona sesiones (\texttt{create\_session\_factory}, \texttt{get\_session}) y ejecuta \texttt{migrate\_mfa\_columns} para actualizar tablas \texttt{users} previas.
+    \item[\texttt{api/models.py} y \texttt{api/schemas.py}]
+    Definen las siete tablas ORM del servidor y los nueve esquemas Pydantic de entrada/salida con validación estricta de longitudes y tipos.
+    \item[\texttt{api/mfa.py}]
+    Gestiona la clave maestra de 32 bytes para secretos TOTP (\texttt{load\_totp\_encryption\_key}), su cifrado/descifrado en reposo con AES-256-GCM (\texttt{encrypt\_totp\_secret}, \texttt{decrypt\_totp\_secret}) y la creación de códigos de recuperación (\texttt{create\_recovery\_codes}).
+    \item[\texttt{api/main.py}]
+    Construye la aplicación FastAPI mediante \texttt{create\_app}, implementa el hash de contraseñas con \texttt{scrypt} (\texttt{\_hash\_password}), la validación TOTP anti-replay (\texttt{\_matching\_totp\_counter}), la dependencia de autenticación por token Bearer (\texttt{current\_user}) y todos los endpoints REST.
+    \item[\texttt{api/client.py}]
+    Encapsula la comunicación HTTPS (\texttt{\_client}, \texttt{\_request}) y los flujos criptográficos del cliente: \texttt{register\_remote\_user}, \texttt{begin\_remote\_login}, \texttt{complete\_remote\_login}, \texttt{logout\_remote\_user}, \texttt{encrypt\_file\_to\_remote}, \texttt{decrypt\_remote\_file}, \texttt{share\_remote\_file}, \texttt{decrypt\_received\_file} y \texttt{revoke\_remote\_share}, emitiendo progreso por etapas reales mediante \texttt{ProgressCallback}.
+    \item[\texttt{services/captcha.py}]
+    Proporciona \texttt{CaptchaChallenge}, \texttt{CaptchaVerification} y \texttt{CaptchaService} sin dependencia de Tkinter: genera códigos criptográficamente aleatorios (\texttt{new\_challenge}) y valida respuestas (\texttt{verify}) aplicando caducidad temporal y consumo de un solo uso.
+    \item[\texttt{services/file\_service.py} y \texttt{database/database.py}]
+    Conservan el flujo SQLite local de la primera fase y la función \texttt{decrypt\_external\_file} (con reporte de progreso en 4 etapas) utilizada por la pestaña \textbf{Descifrar}.
+    \item[\texttt{main.py}]
+    Implementa la interfaz gráfica: \texttt{CryptoApp} (ventana principal con hilos en segundo plano y colas \texttt{results} y \texttt{progress\_events}), \texttt{AccountLoginDialog} (login con CAPTCHA y ventanas modales de QR TOTP y códigos de recuperación), \texttt{RegistrationDialog} (alta con CAPTCHA), \texttt{CaptchaWidget} (renderizado en \texttt{tk.Canvas} adaptado al tema oscuro) y \texttt{open\_file\_with\_default\_application}.
+    \item[\texttt{encrypt.py}, \texttt{decrypt.py} y \texttt{RSA.py}]
+    Proveen la interfaz de línea de comandos para archivos externos y funciones alias en español para compatibilidad con la primera fase.
+\end{description}
+
+\subsection{Endpoints de la API REST}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.10\linewidth}p{0.34\linewidth}p{0.48\linewidth}}
+\toprule
+\textbf{Método} & \textbf{Ruta} & \textbf{Función y control de acceso}\\
+\midrule
+\texttt{GET} & \texttt{/health} & Comprobación pública de disponibilidad del servicio.\\
+\texttt{POST} & \texttt{/api/auth/register} & Registra usuario, clave pública RSA-2048, clave privada cifrada y hash \texttt{scrypt} de la contraseña.\\
+\texttt{POST} & \texttt{/api/auth/login} & Verifica contraseña y estado de bloqueo; emite un desafío temporal (5 min) y datos TOTP si falta enrolamiento.\\
+\texttt{POST} & \texttt{/api/auth/login/verify} & Valida código TOTP o código de recuperación; emite token Bearer (12 h), clave privada cifrada y códigos de recuperación en el primer acceso.\\
+\texttt{POST} & \texttt{/api/auth/logout} & Revoca el token Bearer activo eliminando la sesión.\\
+\texttt{GET} & \texttt{/api/users/search} & Busca por nombre exacto a otro usuario autenticado y devuelve su clave pública RSA.\\
+\texttt{GET} & \texttt{/api/files} & Lista los archivos propios del usuario autenticado.\\
+\texttt{POST} & \texttt{/api/files} & Almacena contenido cifrado (\texttt{octet-stream}) y clave AES envuelta (\texttt{X-Encrypted-AES-Key}, 256 bytes).\\
+\texttt{GET} & \texttt{/api/files/\{id\}} & Devuelve metadatos y clave AES cifrada de un archivo propio.\\
+\texttt{GET} & \texttt{/api/files/\{id\}/content} & Descarga el contenido cifrado de un archivo propio.\\
+\texttt{POST} & \texttt{/api/files/\{id\}/shares} & Crea o actualiza una compartición con la clave AES cifrada para el destinatario (solo propietario).\\
+\texttt{DELETE} & \texttt{/api/files/\{id\}/shares} & Revoca el acceso de un destinatario a un archivo propio.\\
+\texttt{GET} & \texttt{/api/shares/received} & Lista los archivos compartidos con el usuario autenticado.\\
+\texttt{GET} & \texttt{/api/shares/\{id\}/key} & Entrega la clave AES envuelta para el destinatario autorizado.\\
+\texttt{GET} & \texttt{/api/shares/\{id\}/content} & Descarga el contenido cifrado de un archivo compartido.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Esquema de base de datos del servidor}
+
+La interfaz no se conecta directamente a MariaDB, sino a la API FastAPI. En desarrollo local se crea \texttt{data/server.sqlite3}; en producción se configura \texttt{CS2026\_DATABASE\_URL} con MariaDB/MySQL (empleando \texttt{LONGBLOB} para el contenido cifrado). Las siete tablas definidas en \texttt{api/models.py} son:
+
+\begin{center}
+\small
+\begin{tabular}{p{0.23\linewidth}p{0.34\linewidth}p{0.35\linewidth}}
+\toprule
+\textbf{Tabla} & \textbf{Campos principales} & \textbf{Contenido y propósito}\\
+\midrule
+\texttt{users} &
+\texttt{id}, \texttt{username}, \texttt{password\_salt}, \texttt{password\_hash}, \texttt{public\_key}, \texttt{encrypted\_private\_key}, \texttt{encrypted\_totp\_secret}, \texttt{totp\_enabled}, \texttt{totp\_last\_counter}, \texttt{created\_at} &
+Cuenta de usuario, verificador \texttt{scrypt}, par RSA (privada cifrada con AES-GCM) y estado/secreto TOTP cifrado con AES-256-GCM.\\
+\addlinespace
+\texttt{api\_sessions} &
+\texttt{token\_hash}, \texttt{user\_id}, \texttt{expires\_at} &
+Hash SHA-256 de los tokens Bearer activos (vigencia de 12 horas), nunca el token en claro.\\
+\addlinespace
+\texttt{login\_challenges} &
+\texttt{token\_hash}, \texttt{user\_id}, \texttt{setup\_required}, \texttt{failed\_attempts}, \texttt{expires\_at} &
+Desafíos intermedios entre contraseña y 2FA (vigencia de 5 minutos, máximo 5 intentos).\\
+\addlinespace
+\texttt{totp\_attempts} &
+\texttt{user\_id}, \texttt{failed\_attempts}, \texttt{window\_started\_at}, \texttt{locked\_until} &
+Control de intentos fallidos de 2FA en ventana de 15 minutos y bloqueo temporal de 15 minutos.\\
+\addlinespace
+\texttt{recovery\_codes} &
+\texttt{id}, \texttt{user\_id}, \texttt{code\_hash}, \texttt{used\_at} &
+Hashes SHA-256 de los 10 códigos de recuperación por usuario y marca temporal de consumo único.\\
+\addlinespace
+\texttt{encrypted\_files} &
+\texttt{id}, \texttt{owner\_id}, \texttt{original\_name}, \texttt{encrypted\_content}, \texttt{encrypted\_aes\_key}, \texttt{size\_bytes}, \texttt{created\_at} &
+Propietario, contenido AES-128-GCM, clave AES envuelta con RSA-OAEP (256 B) y metadatos.\\
+\addlinespace
+\texttt{file\_shares} &
+\texttt{id}, \texttt{file\_id}, \texttt{recipient\_id}, \texttt{encrypted\_aes\_key}, \texttt{created\_at} &
+Permisos de compartición con restricción única \texttt{(file\_id, recipient\_id)} y clave AES re-cifrada para el destinatario.\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Todas las relaciones se protegen mediante claves foráneas con borrado en cascada (\texttt{ON DELETE CASCADE}). Al arrancar, la API ejecuta \texttt{migrate\_mfa\_columns} para añadir automáticamente las columnas de TOTP en bases de datos creadas con esquemas previos.
+
+\section{Seguridad y formulación criptográfica}
+
+Este capítulo detalla los mecanismos de seguridad implementados y formaliza matemáticamente cada operación para permitir su interpretación inequívoca.
+
+\subsection{Glosario de claves, secretos y parámetros}
+
+\begin{description}[style=nextline,leftmargin=0pt]
+    \item[Clave de archivo o clave de datos ($K_F \in \{0,1\}^{128}$)]
+    Clave simétrica AES-128 aleatoria e independiente generada para cada archivo. ``Clave de archivo'' y ``clave de datos'' designan la misma clave; nunca se reutiliza entre archivos.
+    \item[Par RSA del usuario $u$: $(pk_u, sk_u) = ((n_u, e_u), (n_u, d_u))$]
+    Par asimétrico de 2048 bits generado en el cliente, donde $n_u = p_u q_u$ y $e_u d_u \equiv 1 \pmod{\varphi(n_u)}$. La clave pública envuelve claves $K_F$ con RSA-OAEP; la clave privada se guarda cifrada en el servidor y se desbloquea únicamente en la memoria del cliente.
+    \item[Contraseña de inicio de sesión ($P$)]
+    Secreto elegido por el usuario (mínimo 8 caracteres en el registro remoto). No se almacena en claro en ningún componente.
+    \item[Salt y verificador de autenticación ($s_{\mathrm{auth}}, H_{\mathrm{auth}}$)]
+    Salt aleatorio de 16 bytes y resumen \texttt{scrypt} de 64 bytes almacenados en la API para comprobar $P$.
+    \item[Salt y clave derivada de protección ($s_P, K_P$)]
+    Salt aleatorio de 16 bytes y clave AES-128 derivada en el cliente mediante PBKDF2-HMAC-SHA256 ($200\,000$ iteraciones) para proteger exclusivamente $sk_u$.
+    \item[Nonce ($N$) y etiqueta de autenticación ($T$)]
+    Valores empleados en AES-GCM (nonce de 16 bytes en archivos y clave privada; nonce de 12 bytes en secretos TOTP; etiqueta de 16 bytes en todos los casos) que garantizan confidencialidad e integridad autenticada.
+    \item[Clave maestra MFA ($K_{\mathrm{MFA}} \in \{0,1\}^{256}$)]
+    Clave AES-256 de 32 bytes configurada en el servidor (\texttt{CS2026\_TOTP\_ENCRYPTION\_KEY}, o generada localmente en \texttt{data/totp\_encryption.key} en desarrollo) para cifrar en reposo los secretos TOTP.
+    \item[Secreto TOTP ($S_{\mathrm{TOTP}}$) y códigos de recuperación ($r_1, \dots, r_{10}$)]
+    Secreto compartido Base32 empleado para generar códigos TOTP de 6 dígitos cada 30 segundos, y diez códigos aleatorios de 128 bits de respaldo de un solo uso.
+    \item[Tokens temporales ($\tau_{\mathrm{ch}}, \tau_{\mathrm{ses}}$)]
+    Tokens aleatorios de 256 bits (\texttt{secrets.token\_urlsafe(32)}) utilizados respectivamente como desafío de login (5 min) y token Bearer de sesión (12 h); el servidor solo guarda su huella $\operatorname{SHA\text{-}256}$.
+    \item[Reto CAPTCHA ($R \in \Sigma^5$)]
+    Secuencia aleatoria de 5 caracteres de un solo uso y vigencia de 120 segundos generada en cliente sobre un alfabeto sin ambigüedades visuales.
+\end{description}
+
+\subsection{Registro, autenticación reforzada y control de sesiones}
+
+\paragraph{1. Verificación CAPTCHA en el cliente.}
+Antes de enviar credenciales a la API (tanto en registro como en inicio de sesión), \texttt{CaptchaService} genera un reto mediante generador criptográfico (\texttt{secrets.choice}):
+\[
+R \xleftarrow{\text{CSPRNG}} \Sigma^5, \qquad |\Sigma| = 31 \quad (\text{alfabeto alfanumérico sin } \texttt{0, O, 1, I, L}),
+\]
+lo que ofrece $31^5 = 28\,629\,151$ combinaciones. Al recibir la respuesta $R'$ en el instante monotónico $t_{\mathrm{now}}$, se comprueba que el reto no haya sido consumido y que $t_{\mathrm{now}} - t_{\mathrm{creación}} \le 120\ \text{s}$. Toda verificación no vacía marca el reto como consumido (un solo uso) y compara la entrada normalizada en tiempo constante:
+\[
+\operatorname{compare\_digest}(\operatorname{upper}(\operatorname{trim}(R')), R).
+\]
+Si falla el CAPTCHA o posteriormente falla la autenticación remota, se regenera un reto nuevo. Al ejecutarse antes de contactar con la API, filtra intentos automatizados básicos en la interfaz sin consumir recursos de generación RSA o derivación de claves.
+
+\paragraph{2. Protección de la clave privada RSA y alta de usuario.}
+Durante el registro, el cliente genera $(pk_u, sk_u)$ y deriva $K_P$ con $s_P \xleftarrow{\text{aleatorio}} \{0,1\}^{128}$ y $c_{\mathrm{KDF}} = 200\,000$:
+\[
+K_P = \operatorname{PBKDF2\text{-}HMAC\text{-}SHA256}(P, s_P, c_{\mathrm{KDF}}, 16),
+\]
+\[
+(C_P, T_P) = \operatorname{GCM.Enc}_{K_P}(N_P, \operatorname{DER}(sk_u)).
+\]
+El cliente envía a \texttt{/api/auth/register} la clave pública $pk_u$, la clave privada protegida $B_P = s_P \parallel N_P \parallel T_P \parallel C_P$ y la contraseña $P$ sobre HTTPS. El servidor nunca guarda $P$ ni $K_P$; genera $s_{\mathrm{auth}} \xleftarrow{\text{aleatorio}} \{0,1\}^{128}$ y almacena el verificador:
+\[
+H_{\mathrm{auth}} = \operatorname{scrypt}(P, s_{\mathrm{auth}}, N=2^{14}, r=8, p=1, dklen=64).
+\]
+
+\paragraph{3. Autenticación en dos fases (contraseña + TOTP) y códigos de recuperación.}
+En la fase 1 (\texttt{/api/auth/login}), el servidor comprueba $H_{\mathrm{auth}}$ en tiempo constante con \texttt{hmac.compare\_digest} y verifica que la cuenta no esté bloqueada. Si la cuenta aún no posee secreto TOTP, genera $S_{\mathrm{TOTP}}$ y lo cifra en reposo con AES-256-GCM y un nonce de 12 bytes $N_{\mathrm{TOTP}}$:
+\[
+(C_{\mathrm{TOTP}}, T_{\mathrm{TOTP}}) = \operatorname{GCM.Enc}_{K_{\mathrm{MFA}}}(N_{\mathrm{TOTP}}, S_{\mathrm{TOTP}}),
+\]
+almacenando $N_{\mathrm{TOTP}} \parallel T_{\mathrm{TOTP}} \parallel C_{\mathrm{TOTP}}$. A continuación crea un desafío $\tau_{\mathrm{ch}}$ (guardando solo $\operatorname{SHA\text{-}256}(\tau_{\mathrm{ch}})$, válido 5 minutos) sin entregar todavía ni el token de sesión ni $B_P$.
+
+En la fase 2 (\texttt{/api/auth/login/verify}), sea $t = \lfloor \text{timestamp} / 30 \rfloor$ el contador temporal actual de 30 segundos. El servidor descifra $S_{\mathrm{TOTP}}$ con $K_{\mathrm{MFA}}$ y acepta un código de 6 dígitos si existe un contador $c \in \{t-1, t, t+1\}$ tal que:
+\[
+c > c_{\text{último}} \quad \land \quad \operatorname{compare\_digest}(\operatorname{TOTP}(S_{\mathrm{TOTP}}, c), \text{código}).
+\]
+La condición estricta $c > c_{\text{último}}$ (\texttt{totp\_last\_counter}) impide reutilizar un código TOTP ya aceptado dentro de la misma ventana temporal. Cinco códigos erróneos dentro de una ventana de 15 minutos activan un bloqueo temporal de 15 minutos (\texttt{HTTP 429}) registrado en \texttt{totp\_attempts}.
+
+Si es el primer acceso (\texttt{setup\_required}), al validar el código se activa TOTP y se generan 10 códigos de recuperación $r_i \xleftarrow{\text{aleatorio}} \{0,1\}^{128}$ ($i=1,\dots,10$), guardando exclusivamente $\operatorname{SHA\text{-}256}(r_i)$. En accesos posteriores puede usarse un código $r_i$ no consumido (\texttt{used\_at IS NULL}), que queda invalidado de inmediato al marcarse su fecha de uso.
+
+Solo tras superar ambos factores, el servidor borra el desafío, genera el token Bearer $\tau_{\mathrm{ses}}$ (almacenando $\operatorname{SHA\text{-}256}(\tau_{\mathrm{ses}})$ con vigencia de 12 horas) y devuelve $\tau_{\mathrm{ses}}$ junto con $B_P$. Finalmente, el cliente desbloquea su clave privada en memoria:
+\[
+\operatorname{DER}(sk_u) = \operatorname{GCM.Dec}_{K_P}(N_P, C_P, T_P),
+\]
+y comprueba que la clave recuperada coincide en módulo y exponente $(n_u, e_u)$ con la clave pública de la cuenta. Al pulsar \textbf{Cerrar sesión}, \texttt{/api/auth/logout} elimina $\operatorname{SHA\text{-}256}(\tau_{\mathrm{ses}})$ de \texttt{api\_sessions} y el cliente elimina la referencia a $sk_u$.
+
+\subsection{Cifrado y descifrado de archivos}
+
+Sea $M$ el contenido binario del archivo original y $u$ el usuario autenticado:
+
+\paragraph{Cifrado del archivo y envoltura de clave.}
+El cliente genera una clave simétrica uniforme y cifra el contenido en modo AES-128-GCM con un nonce nuevo $N_F$:
+\[
+K_F \xleftarrow{\text{aleatorio}} \{0,1\}^{128}, \qquad (C_F, T_F) = \operatorname{GCM.Enc}_{K_F}(N_F, M).
+\]
+A continuación envuelve $K_F$ con RSA-OAEP usando la clave pública del propietario:
+\[
+W_{F,u} = \operatorname{OAEP.Enc}_{(n_u, e_u)}(K_F).
+\]
+En la operación RSA subyacente, OAEP añade relleno aleatorizado para producir un entero $m$ sobre el que se calcula $c = m^{e_u} \bmod n_u$. El cliente envía al servidor $N_F \parallel T_F \parallel C_F$ y $W_{F,u}$ (de 256 bytes); el servidor nunca ve ni $M$ ni $K_F$.
+
+\paragraph{Descifrado e integridad.}
+Para recuperar un archivo propio, el cliente descarga $W_{F,u}$ y $N_F \parallel T_F \parallel C_F$, recupera la clave de archivo y autentica/descifra el contenido:
+\[
+K_F = \operatorname{OAEP.Dec}_{(n_u, d_u)}(W_{F,u}), \qquad M = \operatorname{GCM.Dec}_{K_F}(N_F, C_F, T_F).
+\]
+Si la etiqueta $T_F$ no coincide (por alteración de bits o clave incorrecta), \texttt{decrypt\_and\_verify} lanza una excepción y no se escribe ningún archivo de salida.
+
+\subsection{Compartición segura entre usuarios y revocación}
+
+Sean $u$ el propietario del archivo y $v$ el usuario destinatario ($v \neq u$):
+\begin{enumerate}
+    \item El cliente de $u$ obtiene $W_{F,u}$ del servidor y recupera $K_F$ localmente:
+    \[
+    K_F = \operatorname{OAEP.Dec}_{(n_u, d_u)}(W_{F,u}).
+    \]
+    \item Consulta la clave pública $(n_v, e_v)$ de $v$ mediante \texttt{/api/users/search} y vuelve a cifrar la clave de archivo exclusivamente para $v$:
+    \[
+    W_{F,v} = \operatorname{OAEP.Enc}_{(n_v, e_v)}(K_F).
+    \]
+    \item Envía $W_{F,v}$ a \texttt{/api/files/\{id\}/shares}. La API almacena el envoltorio en \texttt{file\_shares} sin duplicar el texto cifrado $N_F \parallel T_F \parallel C_F$ ni conocer $K_F$.
+    \item Cuando $v$ accede al archivo desde \textbf{Compartidos conmigo}, la API verifica que exista la fila correspondiente en \texttt{file\_shares}, entrega $W_{F,v}$ y $N_F \parallel T_F \parallel C_F$, y el cliente de $v$ calcula:
+    \[
+    K_F = \operatorname{OAEP.Dec}_{(n_v, d_v)}(W_{F,v}), \qquad M = \operatorname{GCM.Dec}_{K_F}(N_F, C_F, T_F).
+    \]
+\end{enumerate}
+
+Al ejecutar \textbf{Retirar acceso}, el servidor comprueba la propiedad de $u$ y elimina la fila en \texttt{file\_shares}, impidiendo futuras descargas de clave o contenido por parte de $v$.
+
+\subsection{Consideraciones de seguridad y limitaciones conocidas}
+
+\begin{itemize}
+    \item \textbf{Transporte HTTPS obligatorio}: dado que la contraseña viaja al servidor durante el alta y el login, el cliente bloquea cualquier conexión HTTP no local (\texttt{api/client.py}) y el despliegue remoto requiere TLS con certificado válido y MariaDB aislada en loopback.
+    \item \textbf{Metadatos no cifrados}: los nombres de archivo, tamaños y fechas de creación se guardan como metadatos legibles para permitir el listado en la interfaz.
+    \item \textbf{Pérdida de credenciales o claves}: perder la contraseña o la clave privada impide recuperar archivos. En el servidor, perder \texttt{CS2026\_TOTP\_ENCRYPTION\_KEY} impide descifrar los secretos TOTP almacenados, por lo que debe custodiarse y respaldarse por separado de la base de datos.
+    \item \textbf{Distribución de claves públicas}: las claves públicas de los destinatarios se obtienen de la propia API. Sin una autoridad de certificación externa o verificación manual de huellas digitales, el modelo confía en que el servidor no sustituya la clave pública de un usuario.
+    \item \textbf{Alcance del CAPTCHA y la revocación}: el CAPTCHA se valida en el cliente de escritorio como barrera frente a automatización en la interfaz; la protección frente a ataques directos contra la API recae en el control de tasa y bloqueo temporal del servidor (\texttt{totp\_attempts} y \texttt{login\_challenges}). Asimismo, revocar una compartición bloquea accesos futuros a la API pero no puede eliminar copias ya descargadas y descifradas por el destinatario.
+    \item \textbf{Tamaño de archivos en memoria}: los archivos se cifran y descifran completos en memoria, por lo que esta versión está orientada a archivos multimedia de tamaño moderado.
+\end{itemize}
 
 \section{Pruebas y comprobaciones}
 
-La suite \texttt{tests/test\_file\_service.py} contiene pruebas automatizadas para:
+El proyecto cuenta con seis suites automatizadas bajo \texttt{tests/}, ejecutables mediante \texttt{python -m unittest discover -s tests -v}:
 
-\begin{itemize}
-    \item Cifrar un archivo, persistir el contenido y recuperar bytes idénticos al original.
-    \item Crear cuentas, desbloquear sus claves privadas y rechazar contraseñas incorrectas.
-    \item Aislar los archivos de cada usuario y evitar que otra cuenta los descifre.
-    \item Migrar el esquema anterior de un solo par RSA conservando los archivos cifrados.
-    \item Rechazar nombres de usuario duplicados.
-\end{itemize}
+\begin{description}[style=nextline,leftmargin=0pt]
+    \item[\texttt{tests/test\_remote\_api.py}]
+    Verifica el registro y autenticación remota con \texttt{scrypt}, el enrolamiento TOTP obligatorio (ausencia de token y clave privada antes de verificar el segundo factor), la prevención de reutilización de códigos TOTP, el bloqueo \texttt{HTTP 429} tras 5 intentos fallidos, la generación y consumo único de los 10 códigos de recuperación, la revocación de sesión en \texttt{/api/auth/logout}, el aislamiento entre usuarios, el ciclo completo de compartición y revocación, la migración automática de columnas MFA en tablas \texttt{users} antiguas y el rechazo de HTTP plano fuera de \texttt{localhost}.
+    \item[\texttt{tests/test\_captcha.py}]
+    Comprueba el alfabeto sin caracteres confusos, la longitud del código, la validación insensible a mayúsculas con recorte de espacios, el carácter de un solo uso tanto tras acierto como tras fallo, que las entradas vacías no consumen un reto vigente, la caducidad determinista con reloj inyectado, el rechazo de configuraciones inválidas y el renderizado y refresco automático de \texttt{CaptchaWidget}.
+    \item[\texttt{tests/test\_logout\_flow.py}]
+    Comprueba que \texttt{CryptoApp.\_logout} revoca la sesión en la API, borra la clave privada y cierra la ventana; que ante un error de API se conserva la ventana abierta y se muestra el aviso; y que tras cerrar sesión correctamente el bucle principal vuelve a abrir \texttt{AccountLoginDialog}.
+    \item[\texttt{tests/test\_progress\_callbacks.py}]
+    Valida la emisión ordenada de las etapas criptográficas reales en \texttt{encrypt\_file\_to\_remote} (etapas 0 a 5) y en \texttt{decrypt\_external\_file} (etapas 0 a 4, incluyendo RSA-OAEP y AES-128-GCM).
+    \item[\texttt{tests/test\_file\_service.py}]
+    Verifica el almacenamiento SQLite local de la primera fase: ciclo completo de cifrado/descifrado, validación de contraseña, aislamiento por usuario, rechazo de usuarios duplicados y migración sin pérdida desde el esquema antiguo de un único par RSA.
+    \item[\texttt{tests/test\_open\_file.py}]
+    Comprueba que \texttt{open\_file\_with\_default\_application} invoca el visor del sistema sin abrir una shell y rechaza rutas inexistentes.
+\end{description}
 
-La suite \texttt{tests/test\_open\_file.py} comprueba que la apertura utiliza el lanzador predeterminado del sistema sin invocar una shell y que no se intenta abrir una ruta inexistente.
+\section{Conclusiones y estado respecto al enunciado}
 
-La suite \texttt{tests/test\_remote\_api.py} comprueba el rechazo de contraseñas incorrectas, la autenticación por token, el aislamiento de archivos por cuenta y el ciclo de compartición y descifrado por el destinatario.
+Se han implementado completamente los módulos exigidos en ambas fases del enunciado:
 
-La misma suite comprueba el enrolamiento TOTP obligatorio, la ausencia de token y clave privada antes de verificar el código, la prevención de reutilización, el bloqueo tras códigos incorrectos, el uso único de códigos de recuperación y la migración del esquema de cuentas previo.
+\begin{enumerate}
+    \item \textbf{Alta y autenticación de usuarios}: registro con generación local de par RSA-2048, verificador \texttt{scrypt} en servidor, CAPTCHA visual en cliente, segundo factor obligatorio TOTP con QR y códigos de recuperación, y gestión de sesiones revocables mediante tokens Bearer.
+    \item \textbf{Cifrado y descifrado de archivos por usuario}: esquema híbrido AES-128-GCM y RSA-OAEP ejecutado en el cliente, con retroalimentación visual por etapas criptográficas y apertura opcional del archivo recuperado.
+    \item \textbf{Compartición segura entre usuarios}: re-envoltura local de la clave AES con la clave pública RSA del destinatario, consulta de archivos recibidos y revocación de permisos desde la interfaz.
+\end{enumerate}
 
-\section{Seguridad, límites y trabajo futuro}
-
-\subsection{Precauciones}
-
-\begin{itemize}
-    \item Deben conservarse la base del servidor y la contraseña para recuperar archivos; perder la contraseña o la clave privada protegida hace irrecuperables los archivos asociados.
-    \item La base de datos contiene datos cifrados, pero no está cifrada íntegramente. Se recomienda restringir el acceso al servidor y realizar copias de seguridad privadas.
-    \item El nombre original, el tamaño y la fecha de almacenamiento no se cifran.
-    \item La contraseña viaja al endpoint de autenticación; por ello, el despliegue remoto debe usar HTTPS con un certificado válido. No debe exponerse directamente el puerto de MariaDB.
-    \item La clave de cifrado de los secretos TOTP debe mantenerse separada de la base de datos, restringirse al servicio y respaldarse. No debe incluirse en el repositorio ni en el ejecutable del cliente.
-    \item TOTP requiere que los relojes del servidor y el dispositivo estén razonablemente sincronizados. Los códigos de recuperación deben guardarse en un lugar seguro y separado del equipo.
-    \item La clave pública del destinatario se obtiene de la API. Esta implementación no ofrece verificación independiente de huellas digitales y confía en el servidor para distribuir las claves públicas.
-    \item Revocar una compartición no puede borrar copias que el destinatario ya haya descargado o descifrado.
-    \item \texttt{.gitignore} excluye datos locales y claves, pero no elimina archivos que Git ya siga ni información publicada anteriormente. Antes de compartir el repositorio debe revisarse su historial y su estado.
-\end{itemize}
-
-\subsection{Estado respecto al enunciado}
-
-La primera y segunda fase están implementadas en el código: registro y autenticación, cifrado/descifrado por usuario, almacenamiento detrás de una API y compartición de la clave AES cifrada para el destinatario. SQLite permite probar el servidor localmente; MariaDB/MySQL está soportado para el despliegue, que requiere configurar el host, TLS y el proxy inverso.
-
-Queda como tarea de entrega desplegar la API en el servidor definitivo y empaquetar y probar el cliente en Windows. No se afirma que el servicio ya esté desplegado en \texttt{magocloud.ddns.net}.
+La API está lista tanto para pruebas locales con SQLite como para despliegue con MariaDB/MySQL detrás de un proxy inverso HTTPS. Como pasos operativos externos al código fuente quedan el despliegue efectivo del servidor en \texttt{magocloud.ddns.net} (configuración de MariaDB, certificado TLS y proxy inverso) y la regeneración y validación final del ejecutable empaquetado de esta versión en Windows.
 
 \end{document}

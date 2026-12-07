@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import secrets
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ import qrcode
 from Crypto.PublicKey import RSA
 from PIL import ImageTk
 
+from services.captcha import CaptchaService, CaptchaVerification
 from services.file_service import decrypt_external_file
 from api.client import (
     API_BASE_URL,
@@ -975,6 +977,132 @@ class CryptoApp(tk.Tk):
         self.destroy()
 
 
+class CaptchaWidget(ttk.Frame):
+    CANVAS_WIDTH = 210
+    CANVAS_HEIGHT = 56
+    BACKGROUND_COLOR = "#111c2e"
+    BORDER_COLOR = "#26364e"
+    TEXT_COLORS = (
+        "#f8fafc",
+        "#5eead4",
+        "#93c5fd",
+        "#fcd34d",
+        "#fda4af",
+        "#c4b5fd",
+    )
+    NOISE_COLORS = ("#1e293b", "#26364e", "#334155")
+    FOREGROUND_LINE_COLOR = "#475569"
+    FONT_FAMILIES = ("Courier", "Helvetica", "Times")
+
+    def __init__(
+        self,
+        parent: tk.Misc,
+        service: CaptchaService | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.service = service if service is not None else CaptchaService()
+        self._rng = secrets.SystemRandom()
+        self.answer = tk.StringVar(master=self)
+
+        top_row = ttk.Frame(self)
+        top_row.pack(fill="x")
+        self.canvas = tk.Canvas(
+            top_row,
+            width=self.CANVAS_WIDTH,
+            height=self.CANVAS_HEIGHT,
+            bg=self.BACKGROUND_COLOR,
+            highlightthickness=1,
+            highlightbackground=self.BORDER_COLOR,
+        )
+        self.canvas.pack(side="left")
+        ttk.Button(top_row, text="Recargar", command=self.refresh).pack(
+            side="left", padx=(8, 0)
+        )
+
+        ttk.Label(
+            self,
+            text="Introduce el código mostrado:",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(6, 2))
+        self.entry = ttk.Entry(self, textvariable=self.answer)
+        self.entry.pack(fill="x")
+        self.refresh()
+
+    def _render_challenge(self, code: str) -> None:
+        self.canvas.delete("all")
+        width = self.CANVAS_WIDTH
+        height = self.CANVAS_HEIGHT
+
+        for _ in range(45):
+            x = self._rng.randint(2, width - 2)
+            y = self._rng.randint(2, height - 2)
+            radius = self._rng.randint(1, 2)
+            color = self._rng.choice(self.NOISE_COLORS)
+            self.canvas.create_oval(
+                x - radius, y - radius, x + radius, y + radius, fill=color, outline=""
+            )
+
+        for _ in range(4):
+            self.canvas.create_line(
+                self._rng.randint(0, width // 3),
+                self._rng.randint(4, height - 4),
+                self._rng.randint((2 * width) // 3, width),
+                self._rng.randint(4, height - 4),
+                fill=self._rng.choice(self.NOISE_COLORS),
+                width=self._rng.randint(1, 2),
+            )
+
+        padding_x = 15
+        cell_width = (width - 2 * padding_x) / max(len(code), 1)
+        for index, char in enumerate(code):
+            x = padding_x + (index + 0.5) * cell_width + self._rng.randint(-4, 4)
+            y = height / 2 + self._rng.randint(-5, 5)
+            font = (
+                self._rng.choice(self.FONT_FAMILIES),
+                self._rng.randint(19, 22),
+                "bold",
+            )
+            color = self._rng.choice(self.TEXT_COLORS)
+            angle = self._rng.randint(-20, 20)
+            try:
+                self.canvas.create_text(
+                    x, y, text=char, font=font, fill=color, angle=angle
+                )
+            except tk.TclError:
+                self.canvas.create_text(x, y, text=char, font=font, fill=color)
+
+        for _ in range(2):
+            self.canvas.create_line(
+                self._rng.randint(0, width // 4),
+                self._rng.randint(6, height - 6),
+                self._rng.randint((3 * width) // 4, width),
+                self._rng.randint(6, height - 6),
+                fill=self.FOREGROUND_LINE_COLOR,
+                width=1,
+                dash=(3, 2),
+            )
+
+    def refresh(self) -> None:
+        challenge = self.service.new_challenge()
+        self.answer.set("")
+        self._render_challenge(challenge.code)
+
+    def verify(self) -> CaptchaVerification:
+        result = self.service.verify(self.answer.get())
+        if result.requires_refresh:
+            self.refresh()
+        return result
+
+    def has_input(self) -> bool:
+        return bool(self.answer.get().strip())
+
+    def focus_input(self) -> None:
+        self.entry.focus_set()
+
+    def bind_submit(self, callback: Callable[[tk.Event], None]) -> None:
+        self.entry.bind("<Return>", callback)
+
+
 class AccountLoginDialog(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
@@ -1014,8 +1142,13 @@ class AccountLoginDialog(tk.Tk):
         password_entry.grid(row=3, column=1, sticky="ew", padx=(12, 0), pady=6)
         password_entry.bind("<Return>", self._on_password_return)
 
+        ttk.Label(frame, text="CAPTCHA").grid(row=4, column=0, sticky="nw", pady=(10, 6))
+        self.captcha = CaptchaWidget(frame)
+        self.captcha.grid(row=4, column=1, sticky="ew", padx=(12, 0), pady=6)
+        self.captcha.bind_submit(self._on_captcha_return)
+
         buttons = ttk.Frame(frame)
-        buttons.grid(row=4, column=0, columnspan=2, sticky="e", pady=(16, 0))
+        buttons.grid(row=5, column=0, columnspan=2, sticky="e", pady=(16, 0))
         ttk.Button(buttons, text="Crear usuario...", command=self._open_registration).pack(
             side="left", padx=(0, 8)
         )
@@ -1027,9 +1160,15 @@ class AccountLoginDialog(tk.Tk):
         )
         self.login_button.pack(side="left")
         frame.columnconfigure(1, weight=1)
-        self.geometry("470x270")
 
     def _on_password_return(self, _event: tk.Event) -> None:
+        _ = _event
+        if not self.captcha.has_input():
+            self.captcha.focus_input()
+            return
+        self._login()
+
+    def _on_captcha_return(self, _event: tk.Event) -> None:
         _ = _event
         self._login()
 
@@ -1043,13 +1182,24 @@ class AccountLoginDialog(tk.Tk):
                 parent=self,
             )
             return
+        captcha_result = self.captcha.verify()
+        if not captcha_result.valid:
+            messagebox.showerror(
+                "CAPTCHA no válido",
+                captcha_result.error_message or "Introduce el código CAPTCHA correcto.",
+                parent=self,
+            )
+            self.captcha.focus_input()
+            return
         try:
             self.session = self._authenticate_with_totp(username, password)
         except (ConnectionError, RuntimeError, ValueError) as exc:
             self.password.set("")
+            self.captcha.refresh()
             messagebox.showerror("No se pudo iniciar sesión", str(exc), parent=self)
             return
         if self.session is None:
+            self.captcha.refresh()
             return
         self.password.set("")
         self.destroy()
@@ -1171,24 +1321,32 @@ class AccountLoginDialog(tk.Tk):
     def _open_registration(self) -> None:
         RegistrationDialog(self, self._register_user)
 
-    def _register_user(self, username: str, password: str, confirmation: str) -> None:
+    def _register_user(
+        self,
+        username: str,
+        password: str,
+        confirmation: str,
+        dialog: tk.Misc | None = None,
+    ) -> bool:
+        parent_window = dialog if dialog is not None else self
         if password != confirmation:
             messagebox.showerror(
                 "Las contraseñas no coinciden",
                 "Vuelve a escribir ambas contraseñas.",
-                parent=self,
+                parent=parent_window,
             )
-            return
+            return False
         try:
             register_remote_user(username, password)
             self.session = self._authenticate_with_totp(username, password)
         except (ConnectionError, RuntimeError, ValueError) as exc:
-            messagebox.showerror("No se pudo crear el usuario", str(exc), parent=self)
-            return
+            messagebox.showerror("No se pudo crear el usuario", str(exc), parent=parent_window)
+            return False
         if self.session is None:
-            return
+            return False
         self.password.set("")
         self.destroy()
+        return True
 
     def _cancel(self) -> None:
         self.session = None
@@ -1199,7 +1357,7 @@ class RegistrationDialog(tk.Toplevel):
     def __init__(
         self,
         parent: AccountLoginDialog,
-        on_register: Callable[[str, str, str], None],
+        on_register: Callable[[str, str, str, tk.Misc | None], bool],
     ) -> None:
         super().__init__(parent)
         self.configure(background="#0b1120")
@@ -1220,19 +1378,46 @@ class RegistrationDialog(tk.Toplevel):
             ("Contraseña", self.password, True),
             ("Repetir contraseña", self.confirmation, True),
         )
+        entries: list[ttk.Entry] = []
         for row, (label, variable, hidden) in enumerate(fields):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=6)
-            ttk.Entry(
+            entry = ttk.Entry(
                 frame,
                 textvariable=variable,
                 show="*" if hidden else "",
                 width=30,
-            ).grid(row=row, column=1, sticky="ew", padx=(12, 0), pady=6)
-        ttk.Button(frame, text="Crear cuenta", command=self._submit).grid(
-            row=len(fields), column=0, columnspan=2, sticky="e", pady=(14, 0)
+            )
+            entry.grid(row=row, column=1, sticky="ew", padx=(12, 0), pady=6)
+            entries.append(entry)
+        entries[-1].bind("<Return>", self._on_confirmation_return)
+
+        ttk.Label(frame, text="CAPTCHA").grid(
+            row=len(fields), column=0, sticky="nw", pady=(10, 6)
         )
+        self.captcha = CaptchaWidget(frame)
+        self.captcha.grid(
+            row=len(fields), column=1, sticky="ew", padx=(12, 0), pady=6
+        )
+        self.captcha.bind_submit(self._on_captcha_return)
+
+        ttk.Button(
+            frame,
+            text="Crear cuenta",
+            command=self._submit,
+            style="Primary.TButton",
+        ).grid(row=len(fields) + 1, column=0, columnspan=2, sticky="e", pady=(14, 0))
         frame.columnconfigure(1, weight=1)
-        self.geometry("420x210")
+
+    def _on_confirmation_return(self, _event: tk.Event) -> None:
+        _ = _event
+        if not self.captcha.has_input():
+            self.captcha.focus_input()
+            return
+        self._submit()
+
+    def _on_captcha_return(self, _event: tk.Event) -> None:
+        _ = _event
+        self._submit()
 
     def _submit(self) -> None:
         username = self.username.get().strip()
@@ -1245,9 +1430,26 @@ class RegistrationDialog(tk.Toplevel):
                 parent=self,
             )
             return
+        if password != confirmation:
+            messagebox.showerror(
+                "Las contraseñas no coinciden",
+                "Vuelve a escribir ambas contraseñas.",
+                parent=self,
+            )
+            return
+        captcha_result = self.captcha.verify()
+        if not captcha_result.valid:
+            messagebox.showerror(
+                "CAPTCHA no válido",
+                captcha_result.error_message or "Introduce el código CAPTCHA correcto.",
+                parent=self,
+            )
+            self.captcha.focus_input()
+            return
         self.password.set("")
         self.confirmation.set("")
-        self.on_register(username, password, confirmation)
+        if not self.on_register(username, password, confirmation, self) and self.winfo_exists():
+            self.captcha.refresh()
 
 
 def main() -> None:
